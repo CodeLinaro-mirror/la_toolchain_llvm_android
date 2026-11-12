@@ -117,6 +117,7 @@ class Toolchain:
             self.path / 'lib',
             self.path / 'lib' / 'x86_64-unknown-linux-gnu',
             self.path / 'lib' / 'x86_64-unknown-linux-musl',
+            self.path / 'lib' / 'aarch64-unknown-linux-gnu',
             self.path / 'lib' / 'aarch64-unknown-linux-musl'
         ]
 
