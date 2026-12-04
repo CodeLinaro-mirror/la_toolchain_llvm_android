@@ -616,8 +616,12 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
     # unversioned symlinks point to the versioned libraries).
     if host.is_linux and with_runtimes:
         if host_config.is_musl:
-            triple32 = 'i686-unknown-linux-musl'
-            triple64 = 'x86_64-unknown-linux-musl'
+            if arch is hosts.Arch.AARCH64:
+                triple32 = 'arm-unknown-linux-musleabihf'
+                triple64 = 'aarch64-unknown-linux-musl'
+            else:
+                triple32 = 'i686-unknown-linux-musl'
+                triple64 = 'x86_64-unknown-linux-musl'
         else:
             triple32 = 'i386-unknown-linux-gnu'
             triple64 = 'x86_64-unknown-linux-gnu'
