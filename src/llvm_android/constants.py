@@ -24,7 +24,7 @@ MAC_MIN_VERSION: str = '11.0'
 CLANG_PREBUILT_VERSION: str = 'clang-r639965'
 
 # This is the ndk version used to build runtimes.
-NDK_VERSION: str = 'r29'
+NDK_VERSION: str = 'r30'
 
 # Targets for host.
 HOST_TARGETS: Set[str] = set(['X86'])
