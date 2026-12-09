@@ -696,7 +696,11 @@ class AndroidConfig(_BaseConfig):
         if self.override_api_level:
             return self.override_api_level
         if self.target_arch == hosts.Arch.RISCV64:
-            return 35
+            # Riscv64 isn't yet an officially supported NDK ABI, so NDK only
+            # makes it availablein the current maximum api level supported by
+            # any architecture, which is API 37 currently.
+            # https://android.googlesource.com/platform/ndk/+/refs/heads/mirror-goog-main-ndk/ndk/platforms.py#32
+            return 37
         if self.static or self.platform:
             # Set API level for platform to to 30 since these runtimes can be
             # used for apexes targeting that API level.
