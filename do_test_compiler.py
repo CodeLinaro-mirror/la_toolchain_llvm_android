@@ -317,11 +317,10 @@ def test_device(android_base: Path, clang_version: version.Version, device: List
         print('Device %s has unexpected state "%s".' % (serial, state))
         return True
     device_props = dict(tok.split(':', 1) for tok in device[2:] if ':' in tok)
-    name = device_props.get('device')
-    if not name:
+    product = device_props.get('product')
+    if not product:
         print('Failed to deduce build target for device %s' % serial)
         return True
-    product = 'aosp_' + name
 
     target = '-'.join([product, 'trunk_staging', 'eng'])
     try:
