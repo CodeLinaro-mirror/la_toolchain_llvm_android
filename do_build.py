@@ -248,11 +248,10 @@ def build_runtimes(build_lldb_server: bool,
     builders.CompilerRTBuilder().build()
     builders.DeviceLibcxxBuilder(builders.DeviceLibcxxBuilder.hwasan_config_list).build()
     builders.TsanBuilder().build()
-    # Build musl runtimes and 32-bit glibc for Linux
+    # Add runtime symlinks for Linux
     if hosts.build_host().is_linux:
         add_lib_links(stage, host_32bit_config)
         add_header_links(stage, host_config)
-        builders.MuslHostRuntimeBuilder().build()
     builders.LibOMPBuilder().build()
     if build_lldb_server:
         builders.LldbServerBuilder().build()
