@@ -852,21 +852,10 @@ class LLVMBuilder(LLVMBaseBuilder):
         if self._config.target_os.is_linux:
             runtime_configs: List[configs.Config] = []
             if self.build_cross_runtimes:
-                # Build cross runtimes for musl and arm/aarch64 glibc for both
-                # the glibc and musl builds of LLVM.
-                runtime_configs = [
-                    configs.LinuxMuslHostConfig(hosts.Arch.ARM),
-                    configs.LinuxMuslHostConfig(hosts.Arch.AARCH64),
-                    configs.LinuxMuslHostConfig(hosts.Arch.I386),
-                    configs.LinuxMuslHostConfig(hosts.Arch.X86_64),
-                    configs.LinuxConfig(hosts.Arch.ARM, is_cross_compiling=True),
-                    configs.LinuxConfig(hosts.Arch.AARCH64, is_cross_compiling=True),
-                ]
-                if not self._config.is_musl:
-                    runtime_configs += [
-                        self._config,
-                        configs.LinuxConfig(hosts.Arch.I386),
-                    ]
+                # Build runtimes for all Linux host architectures and both
+                # glibc and musl so all Linux host compilers are
+                # interchangeable.
+                runtime_configs = configs.linux_runtime_configs()
             else:
                 runtime_configs = [self._config]
 
@@ -915,9 +904,8 @@ class LLVMBuilder(LLVMBaseBuilder):
                     defines[f'{base}_{triple}_CMAKE_MODULE_LINKER_FLAGS'] = ldflags_str
                     defines[f'{base}_{triple}_CMAKE_PLATFORM_NO_VERSIONED_SONAME'] = 'ON'
 
-                    if _config.is_musl:
-                        for key, value in _config.cmake_defines.items():
-                            defines[f'{base}_{triple}_{key}'] = value
+                    for key, value in _config.cmake_defines.items():
+                        defines[f'{base}_{triple}_{key}'] = value
 
                     for arg in runtimes_passthrough_args:
                         if arg in defines:
@@ -973,11 +961,18 @@ class LLVMBuilder(LLVMBaseBuilder):
             # newer test tools like dexp, clang-query, c-index-test
             # need libedit.so.*, libxml2.so.*, etc. in stage2/lib.
             self._install_lib_deps(self.output_dir / 'lib')
-            # musl cannot run check-cxx yet
-            # todo: runing check-cxx on arm fails because it's missing the --sysroot argument, is
-            # x86 using non-hermetic host instead of the sysroot?
-            cxx_triples = [triple for triple in sorted(self.runtimes_triples)
-                           if 'linux-musl' not in triple and 'arm' not in triple and 'aarch64' not in triple]
+            # Only run check-cxx for x86/x86_64 glibc triples on an x86_64 host;
+            # musl cannot run check-cxx yet and arm/aarch64 cannot execute on an
+            # x86_64 host.
+            # TODO: Pass --sysroot to check-cxx (e.g. via LIBCXX_TEST_CONFIG) so
+            # tests use the prebuilt sysroot instead of host headers/libraries.
+            if hosts.build_host().is_linux and hosts.build_arch() == hosts.Arch.X86_64:
+                cxx_triples = [triple for triple in sorted(self.runtimes_triples)
+                               if 'linux-musl' not in triple
+                               and 'arm' not in triple
+                               and 'aarch64' not in triple]
+            else:
+                cxx_triples = []
             checks = ['check-clang', 'check-llvm', 'check-clang-tools'] + ['check-cxx-' + triple for triple in cxx_triples]
             # clangd tests fail intermittently. https://github.com/llvm/llvm-project/issues/64964
             # sys_info.zdump.pass.cpp fails on glinux, b/448145616.
