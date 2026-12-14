@@ -1192,6 +1192,20 @@
     {
         "metadata": {
             "info": [],
+            "title": "[BACKPORT] [lld][ELF] Read implicit addends for REL relocations to MergeInputSection in ICF (#249038)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/385887911612490c9f0080105617dcc6f437cd7c.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 652409
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
             "title": "Increase max allocation size to allow BOLTing clang and rustc"
         },
         "platforms": [
