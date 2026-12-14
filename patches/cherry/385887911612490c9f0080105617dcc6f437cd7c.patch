@@ -1,0 +1,202 @@
+From 385887911612490c9f0080105617dcc6f437cd7c Mon Sep 17 00:00:00 2001
+From: Jooyung Han <jooyung.han@gmail.com>
+Date: Mon, 14 Dec 2026 19:47:18 +0900
+Subject: [PATCH] [lld][ELF] Read implicit addends for REL relocations to
+ MergeInputSection in ICF (#249038)
+
+Fix ICF mis-folding on 32-bit ARM and other REL targets.
+
+On REL targets, sections referencing different entries in merge sections
+can be wrongly folded because ICF did not read the in-place addend. Fix
+this by reading the implicit addend for REL relocations targeting merge
+sections.
+---
+ lld/ELF/ICF.cpp          | 20 ++++++++++++++-----
+ lld/ELF/MarkLive.cpp     | 24 ++---------------------
+ lld/ELF/Target.h         | 11 +++++++++++
+ lld/test/ELF/icf-merge.s | 42 ++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 70 insertions(+), 27 deletions(-)
+
+diff --git a/lld/ELF/ICF.cpp b/lld/ELF/ICF.cpp
+index 62c42bdbb550..37d4fe4cb18e 100644
+--- a/lld/ELF/ICF.cpp
++++ b/lld/ELF/ICF.cpp
+@@ -80,6 +80,7 @@
+ #include "SymbolTable.h"
+ #include "Symbols.h"
+ #include "SyntheticSections.h"
++#include "Target.h"
+ #include "llvm/BinaryFormat/ELF.h"
+ #include "llvm/Support/Parallel.h"
+ #include "llvm/Support/TimeProfiler.h"
+@@ -233,6 +234,18 @@ void ICF<ELFT>::segregate(size_t begin, size_t end, uint32_t eqClassBase,
+   }
+ }
+ 
++// A section symbol's addend is not validated until getSymVA. Return nullopt
++// to conservatively disable folding for such an out-of-range offset.
++static std::optional<uint64_t> getMergeOffset(const Defined &d,
++                                              uint64_t addend) {
++  auto &ms = cast<MergeInputSection>(*d.section);
++  if (!d.isSection())
++    return ms.getOffset(d.value) + addend;
++  if (addend >= ms.content().size())
++    return std::nullopt;
++  return ms.getOffset(addend);
++}
++
+ // Compare two lists of relocations.
+ template <class ELFT>
+ template <class RelTy>
+@@ -299,11 +312,8 @@ bool ICF<ELFT>::constantEq(const InputSection *secA, Relocs<RelTy> ra,
+     if (x->getParent() != y->getParent())
+       return false;
+ 
+-    uint64_t offsetA =
+-        sa.isSection() ? x->getOffset(addA) : x->getOffset(da->value) + addA;
+-    uint64_t offsetB =
+-        sb.isSection() ? y->getOffset(addB) : y->getOffset(db->value) + addB;
+-    if (offsetA != offsetB)
++    auto offA = getMergeOffset(*da, getAddend(ctx, *secA, *rai));
++    if (!offA || offA != getMergeOffset(*db, getAddend(ctx, *secB, *rbi)))
+       return false;
+   }
+ 
+diff --git a/lld/ELF/MarkLive.cpp b/lld/ELF/MarkLive.cpp
+index f5179bb2c60d..17d5dbc63918 100644
+--- a/lld/ELF/MarkLive.cpp
++++ b/lld/ELF/MarkLive.cpp
+@@ -90,26 +90,6 @@ private:
+ };
+ } // namespace
+ 
+-template <class ELFT>
+-static uint64_t getAddend(Ctx &ctx, InputSectionBase &sec,
+-                          const typename ELFT::Rel &rel) {
+-  return ctx.target->getImplicitAddend(sec.content().begin() + rel.r_offset,
+-                                       rel.getType(ctx.arg.isMips64EL));
+-}
+-
+-template <class ELFT>
+-static uint64_t getAddend(Ctx &, InputSectionBase &sec,
+-                          const typename ELFT::Rela &rel) {
+-  return rel.r_addend;
+-}
+-
+-// Currently, we assume all input CREL relocations have an explicit addend.
+-template <class ELFT>
+-static uint64_t getAddend(Ctx &, InputSectionBase &sec,
+-                          const typename ELFT::Crel &rel) {
+-  return rel.r_addend;
+-}
+-
+ template <class ELFT, bool TrackWhyLive>
+ template <class RelTy>
+ void MarkLive<ELFT, TrackWhyLive>::resolveReloc(InputSectionBase &sec,
+@@ -143,7 +123,7 @@ void MarkLive<ELFT, TrackWhyLive>::resolveReloc(InputSectionBase &sec,
+       if constexpr (std::is_same_v<RelTy, Relocation>)
+         offset += rel.addend;
+       else
+-        offset += getAddend<ELFT>(ctx, sec, rel);
++        offset += getAddend(ctx, sec, rel);
+       // Skip out-of-bounds offsets to avoid an assertion failure in
+       // getSectionPiece.
+       if (auto *ms = dyn_cast<MergeInputSection>(relSec);
+@@ -533,7 +513,7 @@ static void processSectionEdges(
+       if (auto *relSec = dyn_cast_or_null<InputSectionBase>(d->section)) {
+         uint64_t offset = d->value;
+         if (d->isSection()) {
+-          offset += getAddend<ELFT>(ctx, sec, rel);
++          offset += getAddend(ctx, sec, rel);
+           if (auto *ms = dyn_cast<MergeInputSection>(relSec);
+               ms && offset >= ms->content().size())
+             return;
+diff --git a/lld/ELF/Target.h b/lld/ELF/Target.h
+index 174e389db155..ef6decba3811 100644
+--- a/lld/ELF/Target.h
++++ b/lld/ELF/Target.h
+@@ -353,6 +353,17 @@ inline void write64(Ctx &ctx, void *p, uint64_t v) {
+   llvm::support::endian::write64(p, v, ctx.arg.endianness);
+ }
+ 
++// Read the relocation addend, including implicit (in-place) addends for REL
++// relocations.
++template <class RelTy>
++inline int64_t getAddend(Ctx &ctx, const InputSectionBase &sec,
++                         const RelTy &rel) {
++  if constexpr (RelTy::HasAddend)
++    return rel.r_addend;
++  return ctx.target->getImplicitAddend(sec.content().data() + rel.r_offset,
++                                       rel.getType(ctx.arg.isMips64EL));
++}
++
+ } // namespace elf
+ } // namespace lld
+ 
+diff --git a/lld/test/ELF/icf-merge.s b/lld/test/ELF/icf-merge.s
+index 7b1a52b5ae01..6bb75c65a70f 100644
+--- a/lld/test/ELF/icf-merge.s
++++ b/lld/test/ELF/icf-merge.s
+@@ -6,6 +6,8 @@
+ # RUN: llvm-mc -filetype=obj -triple=x86_64 kind.s -o kind.o
+ # RUN: llvm-mc -filetype=obj -triple=x86_64 far.s -o far.o
+ # RUN: llvm-mc -filetype=obj -triple=x86_64 end.s -o end.o
++# RUN: llvm-mc -filetype=obj -triple=i386 rel-a.s -o rel-a.o
++# RUN: llvm-mc -filetype=obj -triple=i386 rel-b.s -o rel-b.o
+ 
+ ## f1 and f2 reach "foo" from different offsets in different files, and so do
+ ## the section symbols g1 and g2. f3 reaches another string, f4 another offset.
+@@ -24,6 +26,12 @@
+ # FAR: error: far.o:(.rodata.str1.1): offset 0xfffffffffffffffc is outside the section
+ # RUN: ld.lld end.o -o end --icf=all
+ 
++## REL relocations into merge sections use implicit addends.
++# RUN: ld.lld rel-a.o rel-b.o --icf=all --print-icf-sections | \
++# RUN:   FileCheck %s --check-prefix=REL --implicit-check-not=section
++# REL:      selected section rel-a.o:(.data.rel.ro.same1)
++# REL-NEXT:   removing identical section rel-b.o:(.data.rel.ro.same2)
++
+ #--- a.s
+ .globl _start
+ _start:
+@@ -96,3 +104,37 @@ _start:
+ 
+ .section .text.a,"ax"
+ .quad .rodata.cst8+8
++
++#--- rel-a.s
++.globl _start
++_start:
++  ret
++
++.section .rodata.str,"aMS",@progbits,1
++.asciz "common"
++.asciz "foo"
++
++.section .rodata.str2,"aMS",@progbits,1
++.asciz "aaa"
++.asciz "same"
++
++.section .data.rel.ro.diff1,"aw"
++.long .rodata.str+7
++
++.section .data.rel.ro.same1,"aw"
++.long .rodata.str2+4
++
++#--- rel-b.s
++.section .rodata.str,"aMS",@progbits,1
++.asciz "common"
++.asciz "bar"
++
++.section .rodata.str2,"aMS",@progbits,1
++.asciz "bbb"
++.asciz "same"
++
++.section .data.rel.ro.diff2,"aw"
++.long .rodata.str+7
++
++.section .data.rel.ro.same2,"aw"
++.long .rodata.str2+4
+-- 
+2.56.1.987.g2ec0ab4260-goog
+
