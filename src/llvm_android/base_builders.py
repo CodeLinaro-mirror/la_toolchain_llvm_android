@@ -852,9 +852,8 @@ class LLVMBuilder(LLVMBaseBuilder):
         if self._config.target_os.is_linux:
             runtime_configs: List[configs.Config] = []
             if self.build_cross_runtimes:
-                # We have to build libc++ for musl for the sake of
-                # MuslHostRuntimeBuilder, which is enabled for both the glibc
-                # and musl builds of LLVM.
+                # Build cross runtimes for musl and arm/aarch64 glibc for both
+                # the glibc and musl builds of LLVM.
                 runtime_configs = [
                     configs.LinuxMuslHostConfig(hosts.Arch.ARM),
                     configs.LinuxMuslHostConfig(hosts.Arch.AARCH64),
