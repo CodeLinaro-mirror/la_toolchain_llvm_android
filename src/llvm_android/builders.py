@@ -583,66 +583,6 @@ class CompilerRTBuilder(base_builders.LLVMRuntimeBuilder):
         os.symlink('libclang_rt.hwasan-aarch64-android.a', symlink_path)
 
 
-class MuslHostRuntimeBuilder(base_builders.LLVMRuntimeBuilder):
-    name: str = 'compiler-rt-linux-musl'
-    src_dir: Path = paths.LLVM_PATH / 'runtimes'
-
-    config_list: List[configs.Config] = [
-            configs.LinuxMuslConfig(hosts.Arch.X86_64),
-            configs.LinuxMuslConfig(hosts.Arch.I386),
-            configs.LinuxMuslConfig(hosts.Arch.AARCH64),
-            configs.LinuxMuslConfig(hosts.Arch.ARM),
-    ]
-
-    @property
-    def cmake_defines(self) -> Dict[str, str]:
-        defines = super().cmake_defines
-        defines['LLVM_ENABLE_RUNTIMES'] = 'compiler-rt;libunwind'
-
-        # compiler-rt CMake defines
-        # ORC JIT fails to build with MUSL.
-        defines['COMPILER_RT_BUILD_ORC'] = 'OFF'
-
-        # libunwind CMake defines
-        if self.enable_assertions:
-            defines['LIBUNWIND_ENABLE_ASSERTIONS'] = 'TRUE'
-        else:
-            defines['LIBUNWIND_ENABLE_ASSERTIONS'] = 'FALSE'
-        defines['LIBUNWIND_ENABLE_SHARED'] = 'FALSE'
-        defines['LIBUNWIND_TARGET_TRIPLE'] = self._config.llvm_triple
-        defines['COMPILER_RT_HAS_LIBSTDCXX'] = 'FALSE'
-        defines['COMPILER_RT_HAS_LIBCXX'] = 'TRUE'
-        defines['SANITIZER_CXX_ABI'] = 'libcxxabi'
-        defines['COMPILER_RT_USE_BUILTINS_LIBRARY'] = 'TRUE'
-
-        # Most builders use COMPILER_RT_DEFAULT_TARGET_TRIPLE, but that cause
-        # a problem for non-Android arm.  compiler-rt autodetects arm, armhf
-        # and armv6m in compiler-rt/cmake/base-config-ix.cmake, but
-        # set_output_name in compiler-rt/cmake/Modules/AddCompilerRT.cmake
-        # uses the name libclang_rt.builtins-arm for both arm and armv6m.
-        # Use CMAKE_C_COMPILER_TARGET + COMPILER_RT_DEFAULT_TARGET_ONLY
-        # instead to only build for armhf.
-        # CMAKE_CXX_COMPILER_TARGET is also necessary for the libcxx embedded
-        # in libclang_rt.fuzzer.
-        defines['CMAKE_C_COMPILER_TARGET'] = self._config.llvm_triple
-        defines['CMAKE_CXX_COMPILER_TARGET'] = self._config.llvm_triple
-        defines['COMPILER_RT_DEFAULT_TARGET_ONLY'] = 'TRUE'
-        return defines
-
-
-    @property
-    def cflags(self) -> List[str]:
-        # Use the stage2 toolchain's resource-dir where libclang_rt.builtins
-        # gets installed.  This is only needed in debug and instrumented builds
-        # (where the stage1 toolchain is used to build runtimes) and a no-op
-        # elsewhere.
-        return super().cflags + ['-resource-dir', f'{self.output_toolchain.clang_lib_dir}']
-
-    @property
-    def install_dir(self) -> Path:
-        return self.output_resource_dir / self._config.llvm_triple
-
-
 class LibUnwindBuilder(base_builders.LLVMRuntimeBuilder):
     name: str = 'libunwind'
     src_dir: Path = paths.LLVM_PATH / 'runtimes'

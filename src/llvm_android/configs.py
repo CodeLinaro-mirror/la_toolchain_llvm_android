@@ -265,12 +265,11 @@ class LinuxConfig(_BaseConfig):
 
     target_os: hosts.Host = hosts.Host.Linux
     target_arch: hosts.Arch
-    is_cross_compiling: bool
+    is_cross_compiling: bool = False
     is_musl: bool = False
 
-    def __init__(self, arch: hosts.Arch = hosts.Arch.X86_64, is_cross_compiling: bool = False):
+    def __init__(self, arch: hosts.Arch = hosts.Arch.X86_64):
         self.target_arch = arch
-        self.is_cross_compiling = is_cross_compiling
 
     @property
     def is_32_bit(self):
@@ -291,6 +290,7 @@ class LinuxConfig(_BaseConfig):
     @property
     def cflags(self) -> List[str]:
         cflags = super().cflags
+        cflags.append(f'--target={self.llvm_triple}')
         if self.target_arch == hosts.Arch.I386:
             cflags.append('-march=i686')
         elif self.target_arch == hosts.Arch.X86_64:
@@ -334,7 +334,6 @@ class LinuxMuslConfig(LinuxConfig):
     """Config for Musl sysroot bootstrapping"""
     target_os: hosts.Host = hosts.Host.Linux
     target_arch: hosts.Arch
-    is_cross_compiling: bool
     is_musl: bool = True
 
     @property
@@ -345,7 +344,6 @@ class LinuxMuslConfig(LinuxConfig):
     @property
     def cflags(self) -> List[str]:
         cflags = super().cflags + [
-                f'--target={self.llvm_triple}',
                 '-D_LARGEFILE64_SOURCE=1',
                 # gcc does this automatically and glibc includes it in features.h
                 # Neither clang nor musl include it, so add it here.  Otherwise
@@ -398,7 +396,7 @@ class LinuxMuslConfig(LinuxConfig):
 class LinuxMuslHostConfig(LinuxMuslConfig):
     """Config for Musl as the host"""
     def __init__(self, arch: hosts.Arch = hosts.build_arch()):
-        super().__init__(arch=arch, is_cross_compiling=False)
+        super().__init__(arch=arch)
 
     @property
     def env(self) -> Dict[str, str]:
@@ -780,15 +778,10 @@ def host_config(musl: bool=False) -> Config:
         hosts.Host.Windows: MinGWConfig
     }[hosts.build_host()]()
 
-def host_32bit_config(musl: bool=False) -> Config:
-    if hosts.build_host().is_darwin:
-        raise RuntimeError("host_32bit config only needed for Windows or Linux")
-    if musl:
-        return LinuxMuslHostConfig(hosts.Arch.I386)
-    if hosts.build_host().is_windows:
-        return MinGWConfig(is_32_bit=True)
-    else:
-        return LinuxConfig(hosts.Arch.I386)
+def linux_runtime_configs() -> List[Config]:
+    """Returns a list of configs for Linux host runtime builds."""
+    arches = [hosts.Arch.ARM, hosts.Arch.AARCH64, hosts.Arch.I386, hosts.Arch.X86_64]
+    return [LinuxMuslHostConfig(arch) for arch in arches] + [LinuxConfig(arch) for arch in arches]
 
 
 def android_configs(platform: bool=True,

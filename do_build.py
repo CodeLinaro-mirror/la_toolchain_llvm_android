@@ -217,28 +217,30 @@ def add_header_links(stage: str, host_config: configs.Config):
     dst.unlink(missing_ok=True)
     dst.symlink_to(src)
 
-def add_lib_links(stage: str, host_config: configs.Config):
-    llvm_triple = host_config.llvm_triple
-    if llvm_triple == 'i386-unknown-linux-gnu':
-        # TODO: b/449184585 - Create symlinks from i386-unknown-linux-gnu/* to
-        # i686-unknown-linux-gnu/*. Once inconsistencies between directory/file
-        # names pertaining to architectures have been resolved in the prebuilts
-        # directory, this symlink creation can be removed.
-        dst_llvm_triple = llvm_triple.replace('i386', 'i686')
-        install_dir = f'{paths.OUT_DIR}/{stage}-install'
-        srcglob = f'{install_dir}/lib/clang/*/lib/{llvm_triple}'
-        src_dirs = [f'{install_dir}/lib/{llvm_triple}'] + glob.glob(srcglob)
-        for src_dir in src_dirs:
-            dst_dir = Path(src_dir) / '..' / dst_llvm_triple
-            if dst_dir.exists():
-                shutil.rmtree(dst_dir)
-            dst_dir.symlink_to(llvm_triple)
+def add_lib_links(stage: str):
+    # TODO: b/449184585 - Create symlinks from i386-unknown-linux-gnu/* to
+    # i686-unknown-linux-gnu/*. Once inconsistencies between directory/file
+    # names pertaining to architectures have been resolved in the prebuilts
+    # directory, this symlink creation can be removed.
+    llvm_triple = 'i386-unknown-linux-gnu'
+    dst_llvm_triple = 'i686-unknown-linux-gnu'
+    install_dir = paths.OUT_DIR / f'{stage}-install'
+    src_dirs = [
+        install_dir / 'include' / llvm_triple,
+        install_dir / 'lib' / llvm_triple,
+    ] + list((install_dir / 'lib' / 'clang').glob(f'*/lib/{llvm_triple}'))
+    for src_dir in src_dirs:
+        dst_dir = src_dir.parent / dst_llvm_triple
+        if dst_dir.is_symlink():
+            dst_dir.unlink()
+        elif dst_dir.exists():
+            shutil.rmtree(dst_dir)
+        dst_dir.symlink_to(llvm_triple)
 
 
 def build_runtimes(build_lldb_server: bool,
                    stage: str,
-                   host_config: configs.Config,
-                   host_32bit_config: configs.Config):
+                   host_config: configs.Config):
     builders.DeviceSysrootsBuilder().build()
     builders.LFIDeviceSysrootsBuilder().build()
     builders.BuiltinsBuilder().build()
@@ -248,11 +250,10 @@ def build_runtimes(build_lldb_server: bool,
     builders.CompilerRTBuilder().build()
     builders.DeviceLibcxxBuilder(builders.DeviceLibcxxBuilder.hwasan_config_list).build()
     builders.TsanBuilder().build()
-    # Build musl runtimes and 32-bit glibc for Linux
+    # Add runtime symlinks for Linux
     if hosts.build_host().is_linux:
-        add_lib_links(stage, host_32bit_config)
+        add_lib_links(stage)
         add_header_links(stage, host_config)
-        builders.MuslHostRuntimeBuilder().build()
     builders.LibOMPBuilder().build()
     if build_lldb_server:
         builders.LldbServerBuilder().build()
@@ -615,21 +616,11 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
     # symlinks point to the unversioned libraries (as opposed to the typical situation where
     # unversioned symlinks point to the versioned libraries).
     if host.is_linux and with_runtimes:
-        if host_config.is_musl:
-            if arch is hosts.Arch.AARCH64:
-                triple32 = 'arm-unknown-linux-musleabihf'
-                triple64 = 'aarch64-unknown-linux-musl'
-            else:
-                triple32 = 'i686-unknown-linux-musl'
-                triple64 = 'x86_64-unknown-linux-musl'
-        else:
-            triple32 = 'i386-unknown-linux-gnu'
-            triple64 = 'x86_64-unknown-linux-gnu'
-        for tripleNN in (triple32, triple64):
-            (lib_dir / tripleNN / 'libc++.so.1').symlink_to('libc++.so')
-            (lib_dir / tripleNN / 'libc++abi.so.1').symlink_to('libc++abi.so')
-        (lib_dir / 'libc++.so.1').symlink_to(Path(triple64) / 'libc++.so.1')
-        (lib_dir / 'libc++abi.so.1').symlink_to(Path(triple64) / 'libc++abi.so.1')
+        for config in configs.linux_runtime_configs():
+            (lib_dir / config.llvm_triple / 'libc++.so.1').symlink_to('libc++.so')
+            (lib_dir / config.llvm_triple / 'libc++abi.so.1').symlink_to('libc++abi.so')
+        (lib_dir / 'libc++.so.1').symlink_to(Path(host_config.llvm_triple) / 'libc++.so.1')
+        (lib_dir / 'libc++abi.so.1').symlink_to(Path(host_config.llvm_triple) / 'libc++abi.so.1')
 
     # Check necessary lib files exist.
     for necessary_lib_file in necessary_lib_files:
@@ -647,8 +638,9 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
                     verify_file_exists(lib_dir / 'i686-w64-windows-gnu-ucrt', necessary_lib_file)
                     verify_file_exists(lib_dir / 'x86_64-w64-windows-gnu-ucrt', necessary_lib_file)
             if host.is_linux:
-                verify_file_exists(lib_dir / triple32, necessary_lib_file)
-                verify_file_exists(lib_dir / triple64, necessary_lib_file)
+                for config in configs.linux_runtime_configs():
+                    verify_file_exists(lib_dir / config.llvm_triple, necessary_lib_file)
+                verify_file_exists(lib_dir / 'i686-unknown-linux-gnu', necessary_lib_file)
         elif necessary_lib_file == 'libsimpleperf_readelf.a' and host.is_linux:
             verify_file_exists(lib_dir / host_config.llvm_triple, necessary_lib_file)
             verify_file_exists(lib_dir / 'x86_64-w64-windows-gnu', necessary_lib_file)
@@ -1294,8 +1286,7 @@ def main():
         if hosts.build_host().is_linux and do_runtimes:
             build_runtimes(build_lldb_server=build_lldb,
                            stage='stage2',
-                           host_config=configs.host_config(musl),
-                           host_32bit_config=configs.host_32bit_config(musl))
+                           host_config=configs.host_config(musl))
 
     if need_windows or need_windows_libcxx:
         # Host sysroots are currently setup only for Windows.
