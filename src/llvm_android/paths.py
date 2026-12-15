@@ -95,13 +95,23 @@ def pgo_profdata_tarname() -> str:
     return f'pgo-r{svn_revision}.tar.xz'
 
 
+def _profiles_dir() -> Path:
+    if hosts.build_host().is_linux and hosts.build_arch() == hosts.Arch.AARCH64:
+        host_tag = 'linux-arm64'
+    else:
+        # TODO: Use host-matched profiles. Currently linux-x86, darwin
+        # (universal arm64/x86_64), and windows fall back to linux-x86
+        # profiles, which is imprecise for non-linux-x86 hosts.
+        host_tag = 'linux-x86'
+    return PREBUILTS_DIR / 'clang' / 'host' / host_tag / 'profiles'
+
+
 def pgo_profdata_path() -> Optional[Path]:
     profile_env = os.getenv('LLVM_PGO_PROFILE')
     if profile_env is not None:
         profile = Path(glob.glob(profile_env)[0])
     else:
-        profile = (PREBUILTS_DIR / 'clang' / 'host' / 'linux-x86' / 'profiles' /
-                   pgo_profdata_tarname())
+        profile = _profiles_dir() / pgo_profdata_tarname()
     return profile if profile.exists() else None
 
 
@@ -115,8 +125,7 @@ def bolt_fdata_tar() -> Optional[Path]:
     if profile_env is not None:
         profile = Path(glob.glob(profile_env)[0])
     else:
-        profile = (PREBUILTS_DIR / 'clang' / 'host' / 'linux-x86' / 'profiles' /
-                   bolt_fdata_tarname())
+        profile = _profiles_dir() / bolt_fdata_tarname()
     return profile if profile.exists() else None
 
 

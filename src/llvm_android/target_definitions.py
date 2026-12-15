@@ -90,6 +90,7 @@ TARGET_DEFS: dict[str, dict[str, list[str]]] = {
             "--musl",
             "--lto",
             "--pgo",
+            "--bolt",
             "--create-tar",
             "--no-build=windows",
             "--builders-package",
