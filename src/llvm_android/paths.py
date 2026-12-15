@@ -96,12 +96,15 @@ def pgo_profdata_tarname() -> str:
 
 
 def _profiles_dir() -> Path:
-    if hosts.build_host().is_linux and hosts.build_arch() == hosts.Arch.AARCH64:
+    build_host = hosts.build_host()
+    if build_host.is_darwin or (
+            build_host.is_linux and hosts.build_arch() == hosts.Arch.AARCH64):
+        # TODO: Use Darwin-native profiles instead of linux-arm64 profiles for
+        # darwin (universal arm64/x86_64) builds.
         host_tag = 'linux-arm64'
     else:
-        # TODO: Use host-matched profiles. Currently linux-x86, darwin
-        # (universal arm64/x86_64), and windows fall back to linux-x86
-        # profiles, which is imprecise for non-linux-x86 hosts.
+        # TODO: Use host-matched profiles. Currently linux-x86 and windows fall
+        # back to linux-x86 profiles, which is imprecise for windows hosts.
         host_tag = 'linux-x86'
     return PREBUILTS_DIR / 'clang' / 'host' / host_tag / 'profiles'
 
