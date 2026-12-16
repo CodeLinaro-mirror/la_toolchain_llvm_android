@@ -35,7 +35,7 @@ def trim_patches_json(dry_run=False):
     retain = list()
     trimmed_files = list()
     for patch in patch_list:
-        if patch.end_version is None or patch.end_version >= int(_SVN_REVISION):
+        if patch.end_version is None or patch.end_version > int(_SVN_REVISION):
             retain.append(patch)
         else:
             trimmed_files.append(_PATCH_DIR / patch.rel_patch_path)
