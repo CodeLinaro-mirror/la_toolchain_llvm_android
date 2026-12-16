@@ -650,11 +650,15 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
         else:
             verify_file_exists(lib_dir, necessary_lib_file)
 
-    # Copy in the libzstd.a library.  This is needed to compile the Rust
-    # toolchain.
-    if builders_package and toolchain_builder.libzstd is not None:
-        for lib in toolchain_builder.libzstd.link_libraries:
-            shutil.copy2(lib, lib_dir)
+    # Copy static third-party compression libraries linked by LLVMSupport
+    # (libzstd.a and liblzma.a) so static consumers of the builders package
+    # (such as the Rust toolchain and Crubit) can satisfy llvm-config
+    # --system-libs --link-static.
+    if builders_package:
+        for dep in (toolchain_builder.libzstd, toolchain_builder.liblzma):
+            if dep is not None:
+                for lib in dep.link_libraries:
+                    shutil.copy2(lib, lib_dir)
 
     # Install license files as NOTICE in the toolchain install dir.
     install_license_files(install_dir)
