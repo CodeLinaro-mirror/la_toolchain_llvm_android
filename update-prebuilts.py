@@ -285,10 +285,6 @@ def update_clang(prebuilt_dir: Path, host, build_number, use_current_branch,
             "*/lib/libclang.so*",
             "*/lib/*/libc++.so*",
             "*/lib/libc_musl.so",
-            "*/lib/aarch64-unknown-linux-musl/libc++.a",
-            "*/lib/aarch64-unknown-linux-musl/libc++abi.a",
-            "*/lib/x86_64-unknown-linux-musl/libc++.a",
-            "*/lib/x86_64-unknown-linux-musl/libc++abi.a",
         ]
         tar_content = utils.check_output(['tar', '-tf', str(musl_package)])
         if 'libjemalloc5.so' in tar_content:
@@ -298,14 +294,6 @@ def update_clang(prebuilt_dir: Path, host, build_number, use_current_branch,
 
         utils.extract_tarball(prebuilt_dir, musl_package, musl_files)
         install_clang_directory(extract_subdir, musl_install_subdir, overwrite)
-
-        for triple in ('aarch64-unknown-linux-musl', 'x86_64-unknown-linux-musl'):
-            # Move archives.
-            src_dir = Path(musl_install_subdir) / 'lib' / triple
-            dest_dir = Path(install_subdir) / 'lib' / 'clang' / clang_version_major / 'lib' / triple
-            dest_dir.mkdir(exist_ok=True)  # The x86_64 triple will already exist.
-            for name in ('libc++.a', 'libc++abi.a'):
-                shutil.move(src_dir / name, dest_dir / name)
 
     # Some platform tests (e.g. system/bt/profile/sdp) build directly with
     # coverage instrumentation and rely on the driver to pick the correct
