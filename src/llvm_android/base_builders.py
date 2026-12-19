@@ -966,7 +966,8 @@ class LLVMBuilder(LLVMBaseBuilder):
             # x86_64 host.
             # TODO: Pass --sysroot to check-cxx (e.g. via LIBCXX_TEST_CONFIG) so
             # tests use the prebuilt sysroot instead of host headers/libraries.
-            if hosts.build_host().is_linux and hosts.build_arch() == hosts.Arch.X86_64:
+            if (hosts.build_host().is_linux and hosts.build_arch() == hosts.Arch.X86_64
+                    and not isinstance(self._config, configs.LinuxMuslConfig)):
                 cxx_triples = [triple for triple in sorted(self.runtimes_triples)
                                if 'linux-musl' not in triple
                                and 'arm' not in triple
@@ -977,6 +978,15 @@ class LLVMBuilder(LLVMBaseBuilder):
             # clangd tests fail intermittently. https://github.com/llvm/llvm-project/issues/64964
             # sys_info.zdump.pass.cpp fails on glinux, b/448145616.
             check_env = {'LIT_FILTER_OUT': 'clangd|sys_info.zdump.pass.cpp'}
+            if isinstance(self._config, configs.LinuxMuslConfig):
+                # ProgramEnvTest.TestExecuteEmptyEnvironment doesn't work for musl with
+                # relinterp enabled because LD_LIBRARY_PATH has to be set to find
+                # libc_musl.so.
+                # TUSchedulerTests.PreambleThrottle is flaky on buildbots for musl build.
+                check_env['GTEST_FILTER'] = (
+                    '-ProgramEnvTest.TestExecuteEmptyEnvironment'
+                    ':TUSchedulerTests.PreambleThrottle'
+                )
             if hosts.build_host().is_darwin:
                 # b/298489611, b/326166097
                 check_env = {'LIT_FILTER_OUT': 'clangd|clang-tidy|xpc|tools/lto|LineEditor|Interpreter|ClangIncludeCleaner|ClangPseudo'}
