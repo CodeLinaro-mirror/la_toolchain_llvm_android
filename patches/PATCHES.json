@@ -1192,6 +1192,48 @@
     {
         "metadata": {
             "info": [],
+            "title": "[UPSTREAM] [llvm-profgen] Ignore comment lines in unsymbolized profiles (#248812)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/7bb1081892b8d8a990e626e73a1ec3e0f467dddf.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 650588
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[BACKPORT] [lld][ELF] Read implicit addends for REL relocations to MergeInputSection in ICF (#249038)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/385887911612490c9f0080105617dcc6f437cd7c.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 652409
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[BACKPORT] [llvm-profgen] Ignore DWARF line 0 and start line 0 locations (#249624)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/1632d5f2e0d68cc830b3f8e446f77f7746b9fa15.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 653262
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
             "title": "Increase max allocation size to allow BOLTing clang and rustc"
         },
         "platforms": [

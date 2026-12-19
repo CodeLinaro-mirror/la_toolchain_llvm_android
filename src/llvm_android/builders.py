@@ -264,6 +264,12 @@ class Stage2Builder(base_builders.LLVMBuilder):
             defines['LLVM_INLINER_MODEL_PATH'] = paths.mlgo_model('arm64/inlining-Oz-chromium')
             defines['LLVM_RAEVICT_MODEL_PATH'] = paths.mlgo_model('arm64/regalloc-evict-aosp')
 
+        # Export llvm::InitLLVM from libclang-cpp.so on Linux so external
+        # LibTooling tools (such as Crubit's rs_bindings_from_cc) can link
+        # dynamically against libclang-cpp.so without static LLVM archives.
+        if self._config.target_os.is_linux:
+            defines['LLVM_clang-cpp_LINKER_FLAGS'] = '-Wl,--undefined-glob=*InitLLVM*'
+
         return defines
 
     def _build_config(self) -> None:
