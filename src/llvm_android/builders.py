@@ -841,6 +841,46 @@ class XzBuilder(base_builders.CMakeBuilder, base_builders.LibInfo):
         return defines
 
 
+class ZlibBuilder(base_builders.CMakeBuilder, base_builders.LibInfo):
+    name: str = 'libz'
+    src_dir: Path = paths.ZLIB_SRC_DIR
+    static_lib: bool = True
+    # Only build zlibstatic; external/zlib's zlib_bench unconditionally links
+    # the shared zlib target which is disabled here.
+    ninja_targets: List[str] = ['zlibstatic']
+
+    @property
+    def cmake_defines(self) -> Dict[str, str]:
+        defines = super().cmake_defines
+        defines['ZLIB_BUILD_SHARED'] = 'OFF'
+        defines['ZLIB_BUILD_STATIC'] = 'ON'
+        defines['ZLIB_BUILD_TESTING'] = 'OFF'
+        defines['ZLIB_DEF_WRITTEN'] = 'ON'
+        return defines
+
+    # external/zlib's CMakeLists.txt unconditionally reads win32/zlib.def even
+    # though Chromium's copy omits it and static builds never use zlib.def.
+    def _build_config(self) -> None:
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        (self.output_dir / 'zlib.def.cmakein').touch()
+        super()._build_config()
+
+    # Install the Development component directly so ninja does not trigger the
+    # default `all` target (which includes zlib_bench), and normalize Windows'
+    # libzs.{a,lib} archive name to libz.{a,lib}.
+    def install_config(self) -> None:
+        utils.check_call(
+            [str(paths.CMAKE_BIN_PATH), '--install', '.', '--component', 'Development'],
+            cwd=self.output_dir,
+            env=self.env,
+        )
+        if self._config.target_os.is_windows:
+            dst = self.link_libraries[0]
+            src = dst.with_name(f'{dst.stem}s{dst.suffix}')
+            if src.exists():
+                src.replace(dst)
+
+
 class ZstdBuilder(base_builders.CMakeBuilder, base_builders.LibInfo):
     name: str = 'libzstd'
     src_dir: Path = paths.ZSTD_SRC_DIR / 'build' / 'cmake'
@@ -1533,10 +1573,6 @@ class WindowsToolchainBuilder(base_builders.LLVMBuilder):
 
         defines['CMAKE_CXX_STANDARD'] = '17'
 
-        defines['ZLIB_INCLUDE_DIR'] = str(paths.WIN_ZLIB_INCLUDE_PATH)
-        defines['ZLIB_LIBRARY_DEBUG'] = str(paths.WIN_ZLIB_LIB_PATH / 'libz.a')
-        defines['ZLIB_LIBRARY_RELEASE'] = str(paths.WIN_ZLIB_LIB_PATH / 'libz.a')
-
         return defines
 
     @property
@@ -1547,12 +1583,6 @@ class WindowsToolchainBuilder(base_builders.LLVMBuilder):
             ldflags.append('-static-libgcc')
             # This can't go in MinGWConfig or it will also be used for building libunwind itself.
             ldflags.append('-unwindlib=libunwind')
-
-            libpath_prefix = '-L'
-        else:
-            libpath_prefix = '/LIBPATH:'
-
-        ldflags.append(libpath_prefix + str(paths.WIN_ZLIB_LIB_PATH))
         return ldflags
 
     @property
@@ -1560,7 +1590,6 @@ class WindowsToolchainBuilder(base_builders.LLVMBuilder):
         cflags = super().cflags
         cflags.append('-DLZMA_API_STATIC')
         cflags.append('-DMS_WIN64')
-        cflags.append(f'-I{paths.WIN_ZLIB_INCLUDE_PATH}')
         if self.profdata_file:
             cflags.append('-Wno-profile-instr-out-of-date')
             cflags.append('-Wno-profile-instr-unprofiled')

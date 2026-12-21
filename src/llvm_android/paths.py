@@ -61,6 +61,7 @@ LIBNCURSES_SRC_DIR: Path = EXTERNAL_DIR / 'libncurses'
 LIBXML2_SRC_DIR: Path = EXTERNAL_DIR / 'libxml2'
 SWIG_SRC_DIR: Path = EXTERNAL_DIR / 'swig'
 XZ_SRC_DIR: Path = TOOLCHAIN_DIR / 'xz'
+ZLIB_SRC_DIR: Path = EXTERNAL_DIR / 'zlib'
 ZSTD_SRC_DIR: Path = EXTERNAL_DIR / 'zstd'
 
 NDK_BASE: Path = TOOLCHAIN_DIR / 'prebuilts' / 'ndk' / 'releases' / constants.NDK_VERSION
@@ -68,11 +69,6 @@ NDK_BASE: Path = TOOLCHAIN_DIR / 'prebuilts' / 'ndk' / 'releases' / constants.ND
 GCC_ROOT: Path = PREBUILTS_DIR / 'gcc' / 'linux-x86'
 GO_ROOT: Path = PREBUILTS_DIR / 'go' / hosts.build_tag()
 MINGW_ROOT: Path = PREBUILTS_DIR / 'mingw'
-
-_WIN_ZLIB_PATH: Path = (PREBUILTS_DIR / 'clang' / 'host' / 'windows-x86' /
-                        'toolchain-prebuilts' / 'zlib')
-WIN_ZLIB_INCLUDE_PATH: Path = _WIN_ZLIB_PATH / 'include'
-WIN_ZLIB_LIB_PATH: Path = _WIN_ZLIB_PATH / 'lib'
 
 KYTHE_RUN_EXTRACTOR = (PREBUILTS_DIR / 'build-tools' / hosts.build_tag() / 'bin' /
                        'runextractor')

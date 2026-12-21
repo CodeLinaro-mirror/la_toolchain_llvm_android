@@ -627,6 +627,7 @@ class LLVMBuilder(LLVMBaseBuilder):
     enable_assertions: bool = False
     enable_mlgo: bool = False
     toolchain_name: str
+    libz: Optional[LibInfo] = None
     libzstd: Optional[LibInfo] = None
     runtimes_triples: List[str] = list()
     build_cross_runtimes: bool = False
@@ -805,6 +806,12 @@ class LLVMBuilder(LLVMBaseBuilder):
         if self.libxml2:
             defines['LIBXML2_INCLUDE_DIR'] = str(self.libxml2.include_dir)
             defines['LIBXML2_LIBRARY'] = str(self.libxml2.link_libraries[0])
+
+        if self.libz:
+            defines['LLVM_ENABLE_ZLIB'] = 'FORCE_ON'
+            defines['ZLIB_INCLUDE_DIR'] = str(self.libz.include_dir)
+            defines['ZLIB_LIBRARY_DEBUG'] = str(self.libz.link_libraries[0])
+            defines['ZLIB_LIBRARY_RELEASE'] = str(self.libz.link_libraries[0])
 
         if self.libzstd:
             defines['LLVM_ENABLE_ZSTD'] = 'FORCE_ON'

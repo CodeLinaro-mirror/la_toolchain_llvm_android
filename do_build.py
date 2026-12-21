@@ -122,6 +122,10 @@ def build_llvm_for_windows(enable_assertions: bool,
     lldb_bins: Set[str] = set()
 
     if full_build:
+        libz_builder = builders.ZlibBuilder(config_list)
+        libz_builder.build()
+        win_builder.libz = libz_builder
+
         libzstd_builder = builders.ZstdBuilder(config_list)
         libzstd_builder.build()
         win_builder.libzstd = libzstd_builder
@@ -627,11 +631,11 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
             verify_file_exists(lib_dir, necessary_lib_file)
 
     # Copy static third-party compression libraries linked by LLVMSupport
-    # (libzstd.a and liblzma.a) so static consumers of the builders package
-    # (such as the Rust toolchain and Crubit) can satisfy llvm-config
+    # (libzstd.a, liblzma.a, and libz.a) so static consumers of the builders
+    # package (such as the Rust toolchain and Crubit) can satisfy llvm-config
     # --system-libs --link-static.
     if builders_package:
-        for dep in (toolchain_builder.libzstd, toolchain_builder.liblzma):
+        for dep in (toolchain_builder.libzstd, toolchain_builder.liblzma, toolchain_builder.libz):
             if dep is not None:
                 for lib in dep.link_libraries:
                     shutil.copy2(lib, lib_dir)
