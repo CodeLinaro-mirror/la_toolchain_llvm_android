@@ -444,6 +444,20 @@
         "rel_patch_path": "Revert-libc-Don-t-implement-stdatomic.h-before-C-23-v4.patch",
         "version_range": {
             "from": 605313,
+            "until": 653821
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "Revert [libc++] Don't implement <stdatomic.h> before C++23 (#123130)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "Revert-libc-Don-t-implement-stdatomic.h-before-C-23-v5.patch",
+        "version_range": {
+            "from": 653821,
             "until": null
         }
     },
