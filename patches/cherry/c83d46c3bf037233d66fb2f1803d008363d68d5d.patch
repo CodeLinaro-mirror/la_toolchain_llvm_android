@@ -1,0 +1,131 @@
+From c83d46c3bf037233d66fb2f1803d008363d68d5d Mon Sep 17 00:00:00 2001
+From: Yi Kong <yi@kong.one>
+Date: Tue, 22 Dec 2026 07:31:34 +0900
+Subject: [PATCH] [llvm-profgen] Fail on DWARF loading errors (#254984)
+
+llvm-profgen used the default DWARF error handler, which only prints
+errors and lets loading continue with empty or partially parsed
+sections. A failed compressed section decompression could therefore
+leave DWARF sections empty and produce an empty or line-less profile
+while exiting successfully.
+
+Treat DWARF parsing and decompression errors as fatal so llvm-profgen
+reports the underlying failure and exits non-zero instead of writing a
+degraded profile.
+
+Also ensure errors without a standard error code are reported as text
+instead of aborting with an inconvertible error value.
+
+Assisted-by: DeepSeek-V4.1-Flash
+---
+ .../X86/dwarf-decompression-error.test        | 53 +++++++++++++++++++
+ llvm/tools/llvm-profgen/ErrorHandling.h       |  2 +-
+ llvm/tools/llvm-profgen/ProfiledBinary.cpp    | 11 ++--
+ 3 files changed, 61 insertions(+), 5 deletions(-)
+ create mode 100644 llvm/test/tools/llvm-profgen/X86/dwarf-decompression-error.test
+
+diff --git a/llvm/test/tools/llvm-profgen/X86/dwarf-decompression-error.test b/llvm/test/tools/llvm-profgen/X86/dwarf-decompression-error.test
+new file mode 100644
+index 000000000000..cd60154d36b1
+--- /dev/null
++++ b/llvm/test/tools/llvm-profgen/X86/dwarf-decompression-error.test
+@@ -0,0 +1,53 @@
++# RUN: rm -rf %t
++# RUN: split-file %s %t
++# RUN: yaml2obj %t/binary.yaml -o %t/binary
++# RUN: not llvm-profgen --show-disassembly-only --binary=%t/binary \
++# RUN:   --output=/dev/null 2>&1 | FileCheck %s
++
++## A compressed debug section that cannot be decompressed must fail the tool
++## instead of silently continuing with empty DWARF data.
++# CHECK: error: {{.*}}failed to decompress '.debug_line'
++
++#--- binary.yaml
++--- !ELF
++FileHeader:
++  Class:   ELFCLASS64
++  Data:    ELFDATA2LSB
++  Type:    ET_EXEC
++  Machine: EM_X86_64
++  Entry:   0x401000
++Sections:
++  - Name:         .text
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_ALLOC, SHF_EXECINSTR ]
++    Address:      0x401000
++    Offset:       0x1000
++    Content:      909090C3
++  - Name:         .debug_line
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_COMPRESSED ]
++    Content:      CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
++ProgramHeaders:
++  - Type:     PT_LOAD
++    Flags:    [ PF_X, PF_R ]
++    Offset:   0
++    VAddr:    0x400000
++    FileSize: 0x1004
++    MemSize:  0x1004
++DWARF:
++  debug_abbrev:
++    - Table:
++        - Code: 1
++          Tag: DW_TAG_compile_unit
++          Children: DW_CHILDREN_no
++          Attributes:
++            - Attribute: DW_AT_name
++              Form: DW_FORM_string
++  debug_info:
++    - Version: 4
++      AbbrOffset: 0
++      AddrSize: 8
++      Entries:
++        - AbbrCode: 1
++          Values:
++            - CStr: test.c
+diff --git a/llvm/tools/llvm-profgen/ErrorHandling.h b/llvm/tools/llvm-profgen/ErrorHandling.h
+index 17084bd785e6..5de1b586fbb7 100644
+--- a/llvm/tools/llvm-profgen/ErrorHandling.h
++++ b/llvm/tools/llvm-profgen/ErrorHandling.h
+@@ -36,7 +36,7 @@ namespace llvm {
+ }
+ 
+ [[noreturn]] inline void exitWithError(Error E, StringRef Whence) {
+-  exitWithError(errorToErrorCode(std::move(E)), Whence);
++  exitWithError(toString(std::move(E)), Whence);
+ }
+ 
+ template <typename T, typename... Ts>
+diff --git a/llvm/tools/llvm-profgen/ProfiledBinary.cpp b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+index 0c3b5a1d787d..b30cc025dbe5 100644
+--- a/llvm/tools/llvm-profgen/ProfiledBinary.cpp
++++ b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+@@ -1061,7 +1061,8 @@ void ProfiledBinary::loadSymbolsFromDWARFUnit(DWARFUnit &CompilationUnit) {
+     auto CanonName = FunctionSamples::getCanonicalCoroFnName(Name);
+     auto RangesOrError = Die.getAddressRanges();
+     if (!RangesOrError)
+-      continue;
++      exitWithError(RangesOrError.takeError(),
++                    CompilationUnit.getContext().getDWARFObj().getFileName());
+     const DWARFAddressRangesVector &Ranges = RangesOrError.get();
+ 
+     if (Ranges.empty())
+@@ -1105,10 +1106,12 @@ void ProfiledBinary::loadSymbolsFromDWARFUnit(DWARFUnit &CompilationUnit) {
+ }
+ 
+ void ProfiledBinary::loadSymbolsFromDWARF(ObjectFile &Obj) {
++  auto ErrorHandler = [&](Error Err) {
++    exitWithError(std::move(Err), Obj.getFileName());
++  };
+   auto DebugContext = llvm::DWARFContext::create(
+-      Obj, DWARFContext::ProcessDebugRelocations::Process, nullptr, DWPPath);
+-  if (!DebugContext)
+-    exitWithError("Error creating the debug info context", Path);
++      Obj, DWARFContext::ProcessDebugRelocations::Process, nullptr, DWPPath,
++      ErrorHandler);
+ 
+   for (const auto &CompilationUnit : DebugContext->compile_units())
+     loadSymbolsFromDWARFUnit(*CompilationUnit);
+-- 
+2.98.0.rc2.307.g244b56dba8-goog
+

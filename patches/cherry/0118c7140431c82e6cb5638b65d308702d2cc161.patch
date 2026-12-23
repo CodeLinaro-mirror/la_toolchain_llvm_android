@@ -1,0 +1,68 @@
+From 0118c7140431c82e6cb5638b65d308702d2cc161 Mon Sep 17 00:00:00 2001
+From: Yi Kong <yi@kong.one>
+Date: Tue, 22 Dec 2026 13:48:59 +0900
+Subject: [PATCH] [llvm-profgen] Skip populating ProfileSymbolList for empty
+ profiles (#254806)
+
+Guard ProfileSymbolList population in ProfileGeneratorBase::write() on
+!ProfileMap.empty(). A zero-sample profile has no execution coverage to
+distinguish hot from cold, so emitting a full ProfileSymbolList into an
+empty profile only bloats it and causes -profile-accurate-for-symsinlist
+(enabled by default) to mark every listed function as cold.
+
+Assisted-by: Antigravity
+
+---------
+
+Co-authored-by: Antigravity <noreply@github.com>
+Co-authored-by: Yi Kong <1466507+kongy@users.noreply.github.com>
+---
+ .../X86/empty-profile-symbol-list.test           | 16 ++++++++++++++++
+ llvm/tools/llvm-profgen/ProfileGenerator.cpp     |  6 ++++--
+ 2 files changed, 20 insertions(+), 2 deletions(-)
+ create mode 100644 llvm/test/tools/llvm-profgen/X86/empty-profile-symbol-list.test
+
+diff --git a/llvm/test/tools/llvm-profgen/X86/empty-profile-symbol-list.test b/llvm/test/tools/llvm-profgen/X86/empty-profile-symbol-list.test
+new file mode 100644
+index 000000000000..0999bfe54d3c
+--- /dev/null
++++ b/llvm/test/tools/llvm-profgen/X86/empty-profile-symbol-list.test
+@@ -0,0 +1,16 @@
++; RUN: rm -rf %t && mkdir -p %t
++; RUN: touch %t/empty.raw.prof
++
++;; Empty unsymbolized profile: do not populate ProfileSymbolList.
++; RUN: llvm-profgen --format=extbinary --unsymbolized-profile=%t/empty.raw.prof --binary=%S/Inputs/inline-noprobe.perfbin --output=%t/empty-raw.prof --populate-profile-symbol-list=1
++; RUN: llvm-profdata show --sample --show-sec-info-only %t/empty-raw.prof | FileCheck %s --check-prefix=EMPTY-PSL
++
++;; Invalid/empty perfscript producing zero samples: do not populate ProfileSymbolList.
++; RUN: llvm-profgen --format=extbinary --perfscript=%S/Inputs/invalid-short-lbr.perfscript --binary=%S/Inputs/noinline-cs-noprobe.perfbin --output=%t/empty-lbr.prof --populate-profile-symbol-list=1
++; RUN: llvm-profdata show --sample --show-sec-info-only %t/empty-lbr.prof | FileCheck %s --check-prefix=EMPTY-PSL
++
++;; Profile emptied during post-processing (--trim-cold-profile): do not populate ProfileSymbolList.
++; RUN: llvm-profgen --format=extbinary --perfscript=%S/Inputs/inline-noprobe2.perfscript --binary=%S/Inputs/inline-noprobe2.perfbin --output=%t/trimmed.prof --populate-profile-symbol-list=1 --trim-cold-profile --profile-summary-cold-count=1000000
++; RUN: llvm-profdata show --sample --show-sec-info-only %t/trimmed.prof | FileCheck %s --check-prefix=EMPTY-PSL
++
++; EMPTY-PSL: ProfileSymbolListSection {{.*}} Size: 0
+diff --git a/llvm/tools/llvm-profgen/ProfileGenerator.cpp b/llvm/tools/llvm-profgen/ProfileGenerator.cpp
+index d25e4e310023..703fdea91091 100644
+--- a/llvm/tools/llvm-profgen/ProfileGenerator.cpp
++++ b/llvm/tools/llvm-profgen/ProfileGenerator.cpp
+@@ -162,10 +162,12 @@ ProfileGeneratorBase::create(ProfiledBinary *Binary, SampleProfileMap &Profiles,
+ 
+ void ProfileGeneratorBase::write(std::unique_ptr<SampleProfileWriter> Writer,
+                                  SampleProfileMap &ProfileMap) {
+-  // Populate profile symbol list if extended binary format is used.
++  // Populate profile symbol list if extended binary format is used and the
++  // profile is non-empty.
+   ProfileSymbolList SymbolList;
+ 
+-  if (PopulateProfileSymbolList && OutputFormat == SPF_Ext_Binary) {
++  if (PopulateProfileSymbolList && OutputFormat == SPF_Ext_Binary &&
++      !ProfileMap.empty()) {
+     Binary->populateSymbolListFromDWARF(SymbolList);
+     Writer->setProfileSymbolList(&SymbolList);
+   }
+-- 
+2.98.0.rc2.307.g244b56dba8-goog
+
