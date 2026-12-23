@@ -1,0 +1,143 @@
+From dc67b3a630ea593d4c7b582c0733c13fbac49967 Mon Sep 17 00:00:00 2001
+From: yabinc <yabinc@google.com>
+Date: Tue, 8 Dec 2026 23:08:24 +0000
+Subject: [PATCH] [llvm-profgen] Skip out-of-bounds symbols when disassembling
+ sections (#248652)
+
+Linker-script symbols can be attached to an executable section while
+having
+addresses outside `[SectionAddress, SectionAddress + SectSize)`. For
+example,
+in Linux arm64 `vmlinux` (`arch/arm64/kernel/vmlinux.lds.S`), alignment
+padding
+and page-table reservations advance `.` before defining symbols such as
+`_etext`, `idmap_pg_dir`, `tramp_pg_dir`, and `reserved_pg_dir`, which
+LLD
+associates with `.text` / `.rodata.text` at addresses past the section
+end.
+
+Previously, `ProfiledBinary::dissassembleSymbol()` did not verify that
+`StartAddress` lies within the section bounds or clamp
+`NextStartAddress` to
+the section end, causing an out-of-bounds `Bytes.slice()` assertion
+failure (or
+out-of-bounds read when assertions are disabled).
+
+This patch:
+- Computes `SectionEnd = SectionAddress + std::min<uint64_t>(SectSize,
+Bytes.size())`.
+- Skips symbols whose `StartAddress` falls outside `[SectionAddress,
+SectionEnd)`.
+- Clamps `NextStartAddress` to `SectionEnd`, matching `llvm-objdump`'s
+bounds handling.
+
+Testing:
+- Added
+`llvm/test/tools/llvm-profgen/AArch64/symbol-outside-section-bounds.test`
+  covering symbols placed both before and past the end of `.text`.
+- Verified `llvm-lit llvm/test/tools/llvm-profgen` passes (63/63).
+---
+ .../symbol-outside-section-bounds.test        | 67 +++++++++++++++++++
+ llvm/tools/llvm-profgen/ProfiledBinary.cpp    | 10 ++-
+ 2 files changed, 76 insertions(+), 1 deletion(-)
+ create mode 100644 llvm/test/tools/llvm-profgen/AArch64/symbol-outside-section-bounds.test
+
+diff --git a/llvm/test/tools/llvm-profgen/AArch64/symbol-outside-section-bounds.test b/llvm/test/tools/llvm-profgen/AArch64/symbol-outside-section-bounds.test
+new file mode 100644
+index 000000000000..590303866bbb
+--- /dev/null
++++ b/llvm/test/tools/llvm-profgen/AArch64/symbol-outside-section-bounds.test
+@@ -0,0 +1,67 @@
++# REQUIRES: aarch64-registered-target
++
++# RUN: yaml2obj %s -o %t.exe
++# RUN: llvm-profgen --binary=%t.exe --output=/dev/null --show-disassembly-only 2>&1 \
++# RUN:   | FileCheck %s
++
++## Verify that symbols associated with a text section whose addresses lie
++## outside [SectionAddress, SectionAddress + SectSize) (for example, arm64
++## vmlinux linker-script symbols such as _etext or page-directory markers
++## emitted after alignment padding) are skipped and do not cause out-of-bounds
++## disassembly past the end of the section.
++# CHECK-NOT: invalid instructions
++# CHECK: Disassembly of section .text
++# CHECK-NOT: <_before_text>:
++# CHECK: <foo>:
++# CHECK-NEXT: 401000:	nop
++# CHECK-NEXT: 401004:	ret
++# CHECK-NOT: <_etext>:
++# CHECK-NOT: <tramp_pg_dir>:
++# CHECK-NOT: <reserved_pg_dir>:
++
++--- !ELF
++FileHeader:
++  Class:   ELFCLASS64
++  Data:    ELFDATA2LSB
++  Type:    ET_EXEC
++  Machine: EM_AARCH64
++  Entry:   0x0000000000401000
++Sections:
++  - Name:         .text
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_ALLOC, SHF_EXECINSTR ]
++    Address:      0x0000000000401000
++    AddressAlign: 0x4
++    ## 401000: nop
++    ## 401004: ret
++    Content:      1F2003D5C0035FD6
++ProgramHeaders:
++  - Type:     PT_LOAD
++    Flags:    [ PF_X, PF_R ]
++    VAddr:    0x0000000000400000
++    Align:    0x1000
++    FirstSec: .text
++    LastSec:  .text
++Symbols:
++  - Name:    _before_text
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x0000000000400ff0
++  - Name:    foo
++    Type:    STT_FUNC
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x0000000000401000
++    Size:    0x8
++  - Name:    _etext
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x0000000000404000
++  - Name:    tramp_pg_dir
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x0000000000405000
++  - Name:    reserved_pg_dir
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x0000000000406000
+diff --git a/llvm/tools/llvm-profgen/ProfiledBinary.cpp b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+index ea9756670ad8..ef130d26f065 100644
+--- a/llvm/tools/llvm-profgen/ProfiledBinary.cpp
++++ b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+@@ -607,9 +607,17 @@ bool ProfiledBinary::dissassembleSymbol(std::size_t SI, ArrayRef<uint8_t> Bytes,
+   std::size_t SE = Symbols.size();
+   uint64_t SectionAddress = Section.getAddress();
+   uint64_t SectSize = Section.getSize();
++  uint64_t SectionEnd =
++      SectionAddress + std::min<uint64_t>(SectSize, Bytes.size());
+   uint64_t StartAddress = Symbols[SI].Addr;
++  // Linker-script symbols (e.g., _etext or page-dir markers in arm64 vmlinux)
++  // can be associated with a text section while having addresses outside its
++  // bounds. Skip out-of-bounds symbols and clamp the disassembly range to the
++  // section end.
++  if (StartAddress < SectionAddress || StartAddress >= SectionEnd)
++    return true;
+   uint64_t NextStartAddress =
+-      (SI + 1 < SE) ? Symbols[SI + 1].Addr : SectionAddress + SectSize;
++      (SI + 1 < SE) ? std::min(Symbols[SI + 1].Addr, SectionEnd) : SectionEnd;
+   FuncRange *FRange = findFuncRange(StartAddress);
+   setIsFuncEntry(FRange, FunctionSamples::getCanonicalFnName(Symbols[SI].Name));
+   StringRef SymbolName =
+-- 
+2.98.0.rc2.307.g244b56dba8-goog
+

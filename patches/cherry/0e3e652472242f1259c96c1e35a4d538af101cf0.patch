@@ -1,0 +1,55 @@
+From 0e3e652472242f1259c96c1e35a4d538af101cf0 Mon Sep 17 00:00:00 2001
+From: Yi Kong <yi@kong.one>
+Date: Wed, 23 Dec 2026 09:16:02 +0900
+Subject: [PATCH] [llvm-profdata] Fix null-pointer dereference in show
+ --show-prof-sym-list (#255480)
+
+`llvm-profdata show --sample --show-prof-sym-list` dereferences a null
+ProfileSymbolList when the input profile has no symbol list, either
+because it is not an extbinary profile or because its
+ProfileSymbolListSection is empty, causing a segfault. Guard the dump
+with a null check and add lit tests covering both cases.
+
+Assisted-by: DeepSeek-V4.1-Flash-1214
+---
+ llvm/test/tools/llvm-profdata/profile-symbol-list.test | 7 +++++++
+ llvm/tools/llvm-profdata/llvm-profdata.cpp             | 5 ++---
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/llvm/test/tools/llvm-profdata/profile-symbol-list.test b/llvm/test/tools/llvm-profdata/profile-symbol-list.test
+index 3c90b0faf240..77a360406460 100644
+--- a/llvm/test/tools/llvm-profdata/profile-symbol-list.test
++++ b/llvm/test/tools/llvm-profdata/profile-symbol-list.test
+@@ -8,6 +8,13 @@
+ 
+ ; NOSYMLIST: ProfileSymbolListSection {{.*}} Size: 0
+ 
++;; Verify that -show-prof-sym-list correctly handles profiles without ProfileSymbolList.
++; RUN: llvm-profdata show -sample -show-prof-sym-list %t.5.output | FileCheck %s -check-prefix=EMPTY-SYMLIST
++; RUN: llvm-profdata show -sample -show-prof-sym-list %S/Inputs/sample-profile.proftext | FileCheck %s -check-prefix=EMPTY-SYMLIST
++
++; EMPTY-SYMLIST: Function: main:
++; EMPTY-SYMLIST-NOT: Dump profile symbol list
++
+ ;; Verify that -md5-prof-sym-list records the md5 section flag for ProfileSymbolListSection
+ ;; and that profiles with MD5 ProfileSymbolListSection can be merged.
+ ; RUN: llvm-profdata merge -sample -extbinary -md5-prof-sym-list -prof-sym-list=%S/Inputs/profile-symbol-list-1.text %S/Inputs/sample-profile.proftext -o %t.md5.1.output
+diff --git a/llvm/tools/llvm-profdata/llvm-profdata.cpp b/llvm/tools/llvm-profdata/llvm-profdata.cpp
+index 59f5189f7345..11371aec86b4 100644
+--- a/llvm/tools/llvm-profdata/llvm-profdata.cpp
++++ b/llvm/tools/llvm-profdata/llvm-profdata.cpp
+@@ -3451,9 +3451,8 @@ static Error showSampleProfile(ShowFormat SFormat, raw_fd_ostream &OS) {
+   }
+ 
+   if (ShowProfileSymbolList) {
+-    std::unique_ptr<sampleprof::ProfileSymbolList> ReaderList =
+-        Reader->getProfileSymbolList();
+-    ReaderList->dump(OS);
++    if (auto ReaderList = Reader->getProfileSymbolList())
++      ReaderList->dump(OS);
+   }
+ 
+   if (ShowDetailedSummary) {
+-- 
+2.98.0.rc2.307.g244b56dba8-goog
+

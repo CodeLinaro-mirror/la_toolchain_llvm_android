@@ -1,0 +1,796 @@
+From adc967d2acc98b492f0a950751724b7c1595ce8b Mon Sep 17 00:00:00 2001
+From: Yi Kong <yi@kong.one>
+Date: Tue, 22 Dec 2026 15:44:28 +0900
+Subject: [PATCH] [llvm-profgen] Validate function ranges against executable
+ text sections
+
+The preferred base address is computed as the delta between the preferred
+address and file offset of the first text segment. It becomes zero when
+those are equal and underflows when the virtual address is smaller than the
+file offset. Using it as the lower bound for filtering DWARF and symbol
+ranges lets tombstone addresses leak into the function table in the former
+case and drops valid functions in the latter.
+
+Instead, collect the address ranges of executable text sections from the
+binary once up front and validate function ranges against them. Only create
+function entries for DWARF DIEs after a valid range is found, and silently
+skip undefined, non-text, and out-of-range symbols when loading from the
+symbol table.
+
+This fixes the regression introduced in #217887.
+
+Pull Request: https://github.com/llvm/llvm-project/pull/254634
+---
+diff --git a/llvm/test/tools/llvm-profgen/X86/dwarf-tombstone-filter.test b/llvm/test/tools/llvm-profgen/X86/dwarf-tombstone-filter.test
+new file mode 100644
+index 0000000000000..e020397d6c93f
+--- /dev/null
++++ b/llvm/test/tools/llvm-profgen/X86/dwarf-tombstone-filter.test
+@@ -0,0 +1,287 @@
++## Verify that DWARF tombstone addresses (0 and 1) from discarded functions
++## are filtered out by executable text section ranges rather than the preferred
++## base address. The test binary has p_vaddr == p_offset, so
++## getPreferredBaseAddress() is 0, and the executable PT_LOAD starts at 0
++## (like -Wl,--no-rosegment), which must not be used as the code range.
++## Symbol loading is independent of the DWARF version, so DWARF v5 covers
++## both .debug_addr and .debug_rnglists tombstones.
++
++# RUN: rm -rf %t
++# RUN: split-file %s %t
++# RUN: yaml2obj %t/v5.yaml -o %t/v5.exe
++# RUN: yaml2obj %t/tombstone-only.yaml -o %t/tombstone-only.exe
++
++## Discarded subprograms must not appear in the profile symbol list and must
++## not trigger duplicate-symbol or missing-function-entry warnings.
++# RUN: llvm-profgen --format=extbinary --populate-profile-symbol-list=1 \
++# RUN:   --use-offset=0 --unsymbolized-profile=%t/comdat.prof \
++# RUN:   --binary=%t/v5.exe --output=%t/v5.symprof --show-detailed-warning \
++# RUN:   2>%t/v5.sym.err
++# RUN: FileCheck %s --allow-empty --input-file=%t/v5.sym.err --check-prefix=ERR
++# RUN: llvm-profdata show --sample --all-functions \
++# RUN:   --show-prof-sym-list %t/v5.symprof | FileCheck %s --check-prefix=SYMLIST \
++# RUN:   --implicit-check-not=dead_zero --implicit-check-not=dead_one
++
++## A COMDAT function with a live range and a discarded LowPC == 0 range must
++## keep only the live range so the tombstone range does not zero-fill untouched
++## functions.
++# RUN: llvm-profgen --format=text --use-offset=0 \
++# RUN:   --unsymbolized-profile=%t/comdat.prof --binary=%t/v5.exe \
++# RUN:   --output=%t/v5.prof --show-detailed-warning 2>%t/v5.err
++# RUN: FileCheck %s --allow-empty --input-file=%t/v5.err --check-prefix=ERR
++# RUN: FileCheck %s --input-file=%t/v5.prof --check-prefix=PROFILE \
++# RUN:   --implicit-check-not=untouched --implicit-check-not=dead_zero \
++# RUN:   --implicit-check-not=dead_one
++
++## When all DWARF subprogram ranges are tombstones, no empty BinaryFunction is
++## created and the empty BinaryFunctions warning is still emitted.
++# RUN: llvm-profgen --binary=%t/tombstone-only.exe --output=/dev/null \
++# RUN:   --show-disassembly-only 2>&1 | FileCheck %s --check-prefix=EMPTY
++
++# ERR-NOT: Duplicated symbol start address
++# ERR-NOT: start addresses with multiple symbols
++# ERR-NOT: Failed to determine function entry
++# ERR-NOT: functions failed to determine function entry
++# ERR-NOT: no binary functions have been retrieved
++
++# SYMLIST: Dump profile symbol list
++# SYMLIST-DAG: comdat
++# SYMLIST-DAG: untouched
++
++# PROFILE:      comdat:40:0
++# PROFILE-NEXT:  0: 10
++
++# EMPTY: warning: Loading of DWARF info completed, but no binary functions have been retrieved.
++
++#--- v5.yaml
++--- !ELF
++FileHeader:
++  Class:   ELFCLASS64
++  Data:    ELFDATA2LSB
++  Type:    ET_DYN
++  Machine: EM_X86_64
++  Entry:   0x1000
++Sections:
++  - Name:         .text
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_ALLOC, SHF_EXECINSTR ]
++    Address:      0x1000
++    Offset:       0x1000
++    AddressAlign: 0x10
++    ## 1000: untouched (4B): nop; nop; nop; retq
++    ## 1010: comdat    (4B): nop; nop; nop; retq
++    Content:      909090C3CCCCCCCCCCCCCCCCCCCCCCCC909090C3CCCCCCCCCCCCCCCCCCCCCCCC
++ProgramHeaders:
++  - Type:     PT_LOAD
++    Flags:    [ PF_X, PF_R ]
++    Offset:   0x0
++    VAddr:    0x0
++    Align:    0x1000
++    FirstSec: .text
++    LastSec:  .text
++Symbols:
++  - Name:    untouched
++    Type:    STT_FUNC
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x1000
++    Size:    0x4
++  - Name:    comdat
++    Type:    STT_FUNC
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x1010
++    Size:    0x4
++DWARF:
++  debug_abbrev:
++    - Table:
++        - Code:     1
++          Tag:      DW_TAG_compile_unit
++          Children: DW_CHILDREN_yes
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++            - Attribute: DW_AT_stmt_list
++              Form:      DW_FORM_sec_offset
++            - Attribute: DW_AT_addr_base
++              Form:      DW_FORM_sec_offset
++            - Attribute: DW_AT_low_pc
++              Form:      DW_FORM_addr
++            - Attribute: DW_AT_high_pc
++              Form:      DW_FORM_data4
++        - Code:     2
++          Tag:      DW_TAG_subprogram
++          Children: DW_CHILDREN_no
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++            - Attribute: DW_AT_decl_line
++              Form:      DW_FORM_data2
++            - Attribute: DW_AT_low_pc
++              Form:      DW_FORM_addrx
++            - Attribute: DW_AT_high_pc
++              Form:      DW_FORM_data4
++        - Code:     3
++          Tag:      DW_TAG_subprogram
++          Children: DW_CHILDREN_no
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++            - Attribute: DW_AT_decl_line
++              Form:      DW_FORM_data2
++            - Attribute: DW_AT_ranges
++              Form:      DW_FORM_sec_offset
++  debug_info:
++    - Version:  5
++      UnitType: DW_UT_compile
++      Entries:
++        - AbbrCode: 1
++          Values:
++            - CStr:  test.c
++            - Value: 0x0
++            - Value: 0x8
++            - Value: 0x1000
++            - Value: 0x20
++        - AbbrCode: 2
++          Values:
++            - CStr:  untouched
++            - Value: 100
++            - Value: 2
++            - Value: 0x4
++        - AbbrCode: 2
++          Values:
++            - CStr:  dead_zero
++            - Value: 10
++            - Value: 0
++            - Value: 0x4
++        - AbbrCode: 2
++          Values:
++            - CStr:  dead_one
++            - Value: 20
++            - Value: 1
++            - Value: 0x4
++        - AbbrCode: 3
++          Values:
++            - CStr:  comdat
++            - Value: 110
++            - Value: 0xc
++        - AbbrCode: 0
++  debug_addr:
++    - Version:     5
++      AddressSize: 8
++      Entries:
++        - Address: 0x0
++        - Address: 0x1
++        - Address: 0x1000
++  debug_rnglists:
++    - OffsetEntryCount: 0
++      Lists:
++        - Entries:
++            - Operator: DW_RLE_start_length
++              Values:   [ 0x0, 0x1004 ]
++            - Operator: DW_RLE_start_length
++              Values:   [ 0x1010, 0x4 ]
++            - Operator: DW_RLE_end_of_list
++  debug_line:
++    - Format:               DWARF32
++      Version:              5
++      AddressSize:          8
++      MinInstLength:        1
++      MaxOpsPerInst:        1
++      DefaultIsStmt:        1
++      LineBase:             251
++      LineRange:            14
++      OpcodeBase:           13
++      StandardOpcodeLengths: [ 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1 ]
++      DirectoryEntryFormat:
++        - ContentType: DW_LNCT_path
++          Form:        DW_FORM_string
++      Directories:
++        - - CStr: "."
++      FileNameEntryFormat:
++        - ContentType: DW_LNCT_path
++          Form:        DW_FORM_string
++      FileNames:
++        - - CStr: "test.c"
++      Opcodes:
++        - Opcode:    DW_LNS_extended_op
++          ExtLen:    9
++          SubOpcode: DW_LNE_set_address
++          Data:      0x1000
++        - Opcode:    DW_LNS_set_file
++          Data:      0
++        - Opcode:    DW_LNS_advance_line
++          SData:     99
++        - Opcode:    DW_LNS_copy
++        - Opcode:    DW_LNS_advance_pc
++          Data:      0x10
++        - Opcode:    DW_LNS_advance_line
++          SData:     10
++        - Opcode:    DW_LNS_copy
++        - Opcode:    DW_LNS_advance_pc
++          Data:      0x10
++        - Opcode:    DW_LNS_extended_op
++          ExtLen:    1
++          SubOpcode: DW_LNE_end_sequence
++
++#--- tombstone-only.yaml
++--- !ELF
++FileHeader:
++  Class:   ELFCLASS64
++  Data:    ELFDATA2LSB
++  Type:    ET_DYN
++  Machine: EM_X86_64
++  Entry:   0x1000
++Sections:
++  - Name:         .text
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_ALLOC, SHF_EXECINSTR ]
++    Address:      0x1000
++    Offset:       0x1000
++    AddressAlign: 0x10
++    Content:      90
++ProgramHeaders:
++  - Type:     PT_LOAD
++    Flags:    [ PF_X, PF_R ]
++    Offset:   0x0
++    VAddr:    0x0
++    Align:    0x1000
++    FirstSec: .text
++    LastSec:  .text
++DWARF:
++  debug_abbrev:
++    - Table:
++        - Code:     1
++          Tag:      DW_TAG_compile_unit
++          Children: DW_CHILDREN_yes
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++        - Code:     2
++          Tag:      DW_TAG_subprogram
++          Children: DW_CHILDREN_no
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++            - Attribute: DW_AT_low_pc
++              Form:      DW_FORM_addr
++            - Attribute: DW_AT_high_pc
++              Form:      DW_FORM_data4
++  debug_info:
++    - Version:  5
++      UnitType: DW_UT_compile
++      Entries:
++        - AbbrCode: 1
++          Values:
++            - CStr:  test.c
++        - AbbrCode: 2
++          Values:
++            - CStr:  dead_zero
++            - Value: 0x0
++            - Value: 0x1
++        - AbbrCode: 0
++
++#--- comdat.prof
++1
++1010-1013:10
++0
+diff --git a/llvm/test/tools/llvm-profgen/X86/text-section-validation.test b/llvm/test/tools/llvm-profgen/X86/text-section-validation.test
+new file mode 100644
+index 0000000000000..f940a149c3230
+--- /dev/null
++++ b/llvm/test/tools/llvm-profgen/X86/text-section-validation.test
+@@ -0,0 +1,271 @@
++## Verify that function ranges are validated against allocated executable text
++## sections:
++## 1. When p_vaddr < p_offset makes getPreferredBaseAddress() underflow, valid
++##    DWARF and symtab-only functions are still loaded, while undefined,
++##    non-text, and out-of-section symbols are skipped.
++## 2. A non-allocated ELF section with SHF_EXECINSTR at address 0 is ignored,
++##    so discarded DWARF ranges at [0, 4) and symbols in that section are
++##    filtered out in both DWARF and probe modes.
++
++# RUN: rm -rf %t
++# RUN: split-file %s %t
++# RUN: yaml2obj %t/binary.yaml -o %t/vaddr_lt_offset.exe
++# RUN: yaml2obj %t/non-alloc-exec.yaml -o %t/non_alloc_exec.exe
++
++# RUN: llvm-profgen --format=extbinary --populate-profile-symbol-list=1 \
++# RUN:   --use-dwarf-correlation --llvm-sample-profile=%t/sample.prof \
++# RUN:   --binary=%t/vaddr_lt_offset.exe --output=%t/dwarf.prof \
++# RUN:   --show-detailed-warning 2>%t/dwarf.err
++# RUN: FileCheck %s --allow-empty --input-file=%t/dwarf.err --check-prefix=ERR
++# RUN: llvm-profdata show --sample --all-functions \
++# RUN:   --show-prof-sym-list %t/dwarf.prof | FileCheck %s --check-prefix=DWARF-OUT \
++# RUN:   --implicit-check-not=symtab_only --implicit-check-not=undef_func \
++# RUN:   --implicit-check-not=data_func --implicit-check-not=oob_func
++
++## Probe mode exercises loadSymbolsFromSymtab().
++# RUN: llvm-profgen --format=extbinary --populate-profile-symbol-list=1 \
++# RUN:   --llvm-sample-profile=%t/sample.prof \
++# RUN:   --binary=%t/vaddr_lt_offset.exe --output=%t/probe.prof \
++# RUN:   --show-detailed-warning 2>%t/probe.err
++# RUN: FileCheck %s --allow-empty --input-file=%t/probe.err --check-prefix=ERR
++# RUN: llvm-profdata show --sample --all-functions \
++# RUN:   --show-prof-sym-list %t/probe.prof | FileCheck %s --check-prefix=PROBE-OUT \
++# RUN:   --implicit-check-not=undef_func --implicit-check-not=data_func \
++# RUN:   --implicit-check-not=oob_func
++
++## Non-allocated SHF_EXECINSTR section at address 0 must not admit discarded
++## DWARF ranges or non-allocated symbols in either DWARF or probe mode.
++# RUN: llvm-profgen --format=extbinary --populate-profile-symbol-list=1 \
++# RUN:   --use-dwarf-correlation --llvm-sample-profile=%t/sample.prof \
++# RUN:   --binary=%t/non_alloc_exec.exe --output=%t/nonalloc-dwarf.prof \
++# RUN:   --show-detailed-warning 2>%t/nonalloc-dwarf.err
++# RUN: FileCheck %s --allow-empty --input-file=%t/nonalloc-dwarf.err --check-prefix=ERR
++# RUN: llvm-profdata show --sample --all-functions \
++# RUN:   --show-prof-sym-list %t/nonalloc-dwarf.prof \
++# RUN:   | FileCheck %s --check-prefix=NONALLOC-OUT \
++# RUN:   --implicit-check-not=dead_zero --implicit-check-not=nonalloc_sym
++
++# RUN: llvm-profgen --format=extbinary --populate-profile-symbol-list=1 \
++# RUN:   --llvm-sample-profile=%t/sample.prof \
++# RUN:   --binary=%t/non_alloc_exec.exe --output=%t/nonalloc-probe.prof \
++# RUN:   --show-detailed-warning 2>%t/nonalloc-probe.err
++# RUN: FileCheck %s --allow-empty --input-file=%t/nonalloc-probe.err --check-prefix=ERR
++# RUN: llvm-profdata show --sample --all-functions \
++# RUN:   --show-prof-sym-list %t/nonalloc-probe.prof \
++# RUN:   | FileCheck %s --check-prefix=NONALLOC-OUT \
++# RUN:   --implicit-check-not=dead_zero --implicit-check-not=nonalloc_sym
++
++# ERR-NOT: Function range is invalid
++# ERR-NOT: no binary functions have been retrieved
++# ERR-NOT: Failed to determine function entry
++# ERR-NOT: functions failed to determine function entry
++# ERR-NOT: Duplicated symbol start address
++# ERR-NOT: start addresses with multiple symbols
++
++# DWARF-OUT: Dump profile symbol list
++# DWARF-OUT-NEXT: foo
++
++# PROBE-OUT: Dump profile symbol list
++# PROBE-OUT-NEXT: foo
++# PROBE-OUT-NEXT: symtab_only
++
++# NONALLOC-OUT: Dump profile symbol list
++# NONALLOC-OUT-NEXT: foo
++
++#--- binary.yaml
++--- !ELF
++FileHeader:
++  Class:   ELFCLASS64
++  Data:    ELFDATA2LSB
++  Type:    ET_DYN
++  Machine: EM_X86_64
++  Entry:   0x1000
++Sections:
++  - Name:         .text
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_ALLOC, SHF_EXECINSTR ]
++    Address:      0x1000
++    Offset:       0x2000
++    AddressAlign: 0x10
++    ## 1000: foo         (4B): nop; nop; nop; retq
++    ## 1004: symtab_only (4B): nop; nop; nop; retq
++    Content:      909090C3909090C3
++  - Name:         .data
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_ALLOC, SHF_WRITE ]
++    Address:      0x2000
++    Offset:       0x3000
++    AddressAlign: 0x10
++    Content:      '00000000'
++  - Name:         .pseudo_probe_desc
++    Type:         SHT_PROGBITS
++    Flags:        [ ]
++    Size:         0x0
++  - Name:         .pseudo_probe
++    Type:         SHT_PROGBITS
++    Flags:        [ ]
++    Size:         0x0
++ProgramHeaders:
++  - Type:     PT_LOAD
++    Flags:    [ PF_X, PF_R ]
++    Offset:   0x2000
++    VAddr:    0x1000
++    Align:    0x1000
++    FirstSec: .text
++    LastSec:  .text
++Symbols:
++  - Name:    foo
++    Type:    STT_FUNC
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x1000
++    Size:    0x4
++  - Name:    symtab_only
++    Type:    STT_FUNC
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x1004
++    Size:    0x4
++  - Name:    undef_func
++    Type:    STT_FUNC
++    Binding: STB_GLOBAL
++    Value:   0x0
++    Size:    0x4
++  - Name:    data_func
++    Type:    STT_FUNC
++    Section: .data
++    Binding: STB_GLOBAL
++    Value:   0x2000
++    Size:    0x4
++  - Name:    oob_func
++    Type:    STT_FUNC
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x3000
++    Size:    0x4
++DWARF:
++  debug_abbrev:
++    - Table:
++        - Code:     1
++          Tag:      DW_TAG_compile_unit
++          Children: DW_CHILDREN_yes
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++        - Code:     2
++          Tag:      DW_TAG_subprogram
++          Children: DW_CHILDREN_no
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++            - Attribute: DW_AT_low_pc
++              Form:      DW_FORM_addr
++            - Attribute: DW_AT_high_pc
++              Form:      DW_FORM_data4
++  debug_info:
++    - Version: 4
++      AddrSize: 8
++      Entries:
++        - AbbrCode: 1
++          Values:
++            - CStr:  test.c
++        - AbbrCode: 2
++          Values:
++            - CStr:  foo
++            - Value: 0x1000
++            - Value: 0x4
++        - AbbrCode: 0
++
++#--- non-alloc-exec.yaml
++--- !ELF
++FileHeader:
++  Class:   ELFCLASS64
++  Data:    ELFDATA2LSB
++  Type:    ET_EXEC
++  Machine: EM_X86_64
++  Entry:   0x401000
++Sections:
++  - Name:         .text
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_ALLOC, SHF_EXECINSTR ]
++    Address:      0x401000
++    Offset:       0x1000
++    AddressAlign: 0x10
++    ## 401000: foo (4B): nop; nop; nop; retq
++    Content:      909090C3
++  - Name:         .nonalloc_exec
++    Type:         SHT_PROGBITS
++    Flags:        [ SHF_EXECINSTR ]
++    Address:      0x0
++    AddressAlign: 0x1
++    Content:      909090C3
++  - Name:         .pseudo_probe_desc
++    Type:         SHT_PROGBITS
++    Flags:        [ ]
++    Size:         0x0
++  - Name:         .pseudo_probe
++    Type:         SHT_PROGBITS
++    Flags:        [ ]
++    Size:         0x0
++ProgramHeaders:
++  - Type:     PT_LOAD
++    Flags:    [ PF_X, PF_R ]
++    Offset:   0x1000
++    VAddr:    0x401000
++    Align:    0x1000
++    FirstSec: .text
++    LastSec:  .text
++Symbols:
++  - Name:    foo
++    Type:    STT_FUNC
++    Section: .text
++    Binding: STB_GLOBAL
++    Value:   0x401000
++    Size:    0x4
++  - Name:    nonalloc_sym
++    Type:    STT_FUNC
++    Section: .nonalloc_exec
++    Binding: STB_GLOBAL
++    Value:   0x0
++    Size:    0x4
++DWARF:
++  debug_abbrev:
++    - Table:
++        - Code:     1
++          Tag:      DW_TAG_compile_unit
++          Children: DW_CHILDREN_yes
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++        - Code:     2
++          Tag:      DW_TAG_subprogram
++          Children: DW_CHILDREN_no
++          Attributes:
++            - Attribute: DW_AT_name
++              Form:      DW_FORM_string
++            - Attribute: DW_AT_low_pc
++              Form:      DW_FORM_addr
++            - Attribute: DW_AT_high_pc
++              Form:      DW_FORM_data4
++  debug_info:
++    - Version: 4
++      AddrSize: 8
++      Entries:
++        - AbbrCode: 1
++          Values:
++            - CStr:  test.c
++        - AbbrCode: 2
++          Values:
++            - CStr:  foo
++            - Value: 0x401000
++            - Value: 0x4
++        - AbbrCode: 2
++          Values:
++            - CStr:  dead_zero
++            - Value: 0x0
++            - Value: 0x4
++        - AbbrCode: 0
++
++#--- sample.prof
++foo:10:0
++ 0: 10
+diff --git a/llvm/tools/llvm-profgen/ProfiledBinary.cpp b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+index b30cc025dbe59..7b1d7a1d13b39 100644
+--- a/llvm/tools/llvm-profgen/ProfiledBinary.cpp
++++ b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+@@ -24,4 +24,5 @@
+ #include "llvm/TargetParser/Triple.h"
++#include <limits>
+ #include <optional>
+ 
+ #define DEBUG_TYPE "load-binary"
+@@ -262,6 +263,10 @@ void ProfiledBinary::load(StringRef TripleStr) {
+   // Find the preferred load address for text sections.
+   setPreferredTextSegmentAddresses(Obj);
+ 
++  // Collect executable text section ranges so that function symbols and DWARF
++  // ranges can be validated against actual code sections.
++  collectTextSections(Obj);
++
+   // For shared libraries, read build ID to filter perfscript addresses
+   // in [buildid:]addr format. Main executables (including PIE) use empty
+   // FilterBuildID since their addresses have no buildid prefix.
+@@ -470,6 +475,56 @@ void ProfiledBinary::setPreferredTextSegmentAddresses(const ObjectFile *Obj) {
+     llvm_unreachable("invalid object format");
+ }
+ 
++static bool isExecutableTextSection(const SectionRef &Section) {
++  if (!Section.isText())
++    return false;
++  // ELF SectionRef::isText() only checks SHF_EXECINSTR; require SHF_ALLOC as
++  // well so non-allocated sections are not treated as runtime code.
++  if (isa<ELFObjectFileBase>(Section.getObject()))
++    return ELFSectionRef(Section).getFlags() & ELF::SHF_ALLOC;
++  return true;
++}
++
++void ProfiledBinary::collectTextSections(const ObjectFile *Obj) {
++  for (const SectionRef &Section : Obj->sections()) {
++    if (!isExecutableTextSection(Section))
++      continue;
++    const uint64_t Size = Section.getSize();
++    if (Size == 0)
++      continue;
++    const uint64_t Start = Section.getAddress();
++    // Skip sections whose end address cannot be represented.
++    if (Start > std::numeric_limits<uint64_t>::max() - Size)
++      continue;
++    TextSections.emplace_back(Start, Start + Size);
++  }
++
++  llvm::sort(TextSections);
++  // Merge overlapping or adjacent intervals.
++  RangesTy Merged;
++  for (const auto &Range : TextSections) {
++    if (!Merged.empty() && Range.first <= Merged.back().second)
++      Merged.back().second = std::max(Merged.back().second, Range.second);
++    else
++      Merged.push_back(Range);
++  }
++  TextSections = std::move(Merged);
++}
++
++bool ProfiledBinary::isValidTextRange(uint64_t Start, uint64_t End) const {
++  if (Start >= End)
++    return false;
++  auto It =
++      llvm::upper_bound(TextSections, Start,
++                        [](uint64_t Addr, const RangesTy::value_type &Range) {
++                          return Addr < Range.first;
++                        });
++  if (It == TextSections.begin())
++    return false;
++  --It;
++  return End <= It->second;
++}
++
+ bool ProfiledBinary::checkPseudoProbe(const ObjectFile *Obj,
+                                       StringRef ObjPath) {
+   if (UseDwarfCorrelation)
+@@ -848,18 +903,13 @@ void ProfiledBinary::disassemble(const ObjectFile *Obj) {
+   for (section_iterator SI = Obj->section_begin(), SE = Obj->section_end();
+        SI != SE; ++SI) {
+     const SectionRef &Section = *SI;
+-    if (!Section.isText())
++    if (!isExecutableTextSection(Section))
+       continue;
+ 
+-    uint64_t ImageLoadAddr = getPreferredBaseAddress();
+-    uint64_t SectionAddress = Section.getAddress() - ImageLoadAddr;
+     uint64_t SectSize = Section.getSize();
+     if (!SectSize)
+       continue;
+ 
+-    // Register the text section.
+-    TextSections.insert({SectionAddress, SectSize});
+-
+     StringRef SectionName = unwrapOrError(Section.getName(), FileName);
+ 
+     if (ShowDisassemblyOnly) {
+@@ -962,6 +1012,12 @@ void ProfiledBinary::loadSymbolsFromSymtab(const ObjectFile *Obj) {
+ 
+   for (const SymbolRef &Symbol : Obj->symbols()) {
+     const SymbolRef::Type Type = unwrapOrError(Symbol.getType(), FileName);
++    if (Type != SymbolRef::ST_Function)
++      continue;
++    section_iterator SecI = unwrapOrError(Symbol.getSection(), FileName);
++    if (SecI == Obj->section_end() || !isExecutableTextSection(*SecI))
++      continue;
++
+     const uint64_t StartAddr = unwrapOrError(Symbol.getAddress(), FileName);
+     const StringRef Name = unwrapOrError(Symbol.getName(), FileName);
+     uint64_t Size = 0;
+@@ -977,14 +1033,14 @@ void ProfiledBinary::loadSymbolsFromSymtab(const ObjectFile *Obj) {
+       }
+     }
+ 
+-    if (Size == 0 || Type != SymbolRef::ST_Function)
++    if (Size == 0)
+       continue;
+ 
+     const uint64_t EndAddr = StartAddr + Size;
++    if (!isValidTextRange(StartAddr, EndAddr))
++      continue;
+     const StringRef SymName =
+         FunctionSamples::getCanonicalFnName(Name, CanonicalSuffixes);
+-    assert(StartAddr < EndAddr && StartAddr >= getPreferredBaseAddress() &&
+-           "Function range is invalid.");
+ 
+     auto Range = findFuncRange(StartAddr);
+     if (!Range) {
+@@ -1069,28 +1125,31 @@ void ProfiledBinary::loadSymbolsFromDWARFUnit(DWARFUnit &CompilationUnit) {
+       continue;
+ 
+     // Different DWARF symbols can have same function name, search or create
+-    // BinaryFunction indexed by the name.
+-    auto Ret = BinaryFunctions.try_emplace(CanonName);
+-    auto &Func = Ret.first->second;
+-    if (Ret.second)
+-      Func.FuncName = Ret.first->first();
+-
++    // BinaryFunction indexed by the name after at least one valid range is
++    // found.
++    BinaryFunction *Func = nullptr;
+     for (const auto &Range : Ranges) {
+       uint64_t StartAddress = Range.LowPC;
+       uint64_t EndAddress = Range.HighPC;
+ 
+-      if (EndAddress <= StartAddress ||
+-          StartAddress < getPreferredBaseAddress())
++      if (!isValidTextRange(StartAddress, EndAddress))
+         continue;
+ 
++      if (!Func) {
++        auto Ret = BinaryFunctions.try_emplace(CanonName);
++        Func = &Ret.first->second;
++        if (Ret.second)
++          Func->FuncName = Ret.first->first();
++      }
++
+       // We may want to know all ranges for one function. Here group the
+       // ranges and store them into BinaryFunction.
+-      Func.Ranges.emplace_back(StartAddress, EndAddress);
++      Func->Ranges.emplace_back(StartAddress, EndAddress);
+ 
+       auto R = StartAddrToFuncRangeMap.emplace(StartAddress, FuncRange());
+       if (R.second) {
+         FuncRange &FRange = R.first->second;
+-        FRange.Func = &Func;
++        FRange.Func = Func;
+         FRange.StartAddress = StartAddress;
+         FRange.EndAddress = EndAddress;
+       } else {
+diff --git a/llvm/tools/llvm-profgen/ProfiledBinary.h b/llvm/tools/llvm-profgen/ProfiledBinary.h
+index 4599fda323048..7bd8d27f3c058 100644
+--- a/llvm/tools/llvm-profgen/ProfiledBinary.h
++++ b/llvm/tools/llvm-profgen/ProfiledBinary.h
+@@ -250,9 +250,9 @@ class ProfiledBinary {
+   std::unique_ptr<MCDisassembler> DisAsm;
+   std::unique_ptr<const MCInstrAnalysis> MIA;
+   std::unique_ptr<MCInstPrinter> IPrinter;
+-  // A list of text sections sorted by start RVA and size. Used to check
+-  // if a given RVA is a valid code address.
+-  std::set<std::pair<uint64_t, uint64_t>> TextSections;
++  // Executable text sections represented as sorted, non-overlapping preferred
++  // virtual address intervals [Start, End). Used to validate function ranges.
++  RangesTy TextSections;
+ 
+   // A map of mapping function name to BinaryFunction info.
+   StringMap<BinaryFunction> BinaryFunctions;
+@@ -401,6 +401,14 @@ class ProfiledBinary {
+   void setPreferredTextSegmentAddresses(const object::COFFObjectFile *Obj,
+                                         StringRef FileName);
+ 
++  // Collect preferred virtual address intervals of executable text sections
++  // from the executable binary.
++  void collectTextSections(const object::ObjectFile *Obj);
++
++  // Return true if [Start, End) is a non-empty address range fully contained
++  // in an executable text section.
++  bool isValidTextRange(uint64_t Start, uint64_t End) const;
++
+   // Return true if pseudo probe in Obj is usable.
+   bool checkPseudoProbe(const object::ObjectFile *Obj, StringRef ObjPath);
+ 

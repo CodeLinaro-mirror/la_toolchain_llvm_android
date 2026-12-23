@@ -1,0 +1,112 @@
+From 3594c86bbed6773f966f5bda0a2112e11311fdfa Mon Sep 17 00:00:00 2001
+From: Yi Kong <yi@kong.one>
+Date: Sun, 20 Dec 2026 16:24:22 +0900
+Subject: [PATCH] [llvm-profgen] Fix stack-use-after-return in
+ setUpDisassembler (#254553)
+
+MC target options, context, and object file info were allocated on the
+stack while non-owning references to them were kept by the disassembler
+and asm info after returning. On RISC-V, disassembling vector
+instructions dereferences the dangling context and crashes with SIGSEGV.
+
+Store them as members of ProfiledBinary in dependency order, matching
+llvm-objdump.
+
+Assisted-by: antigravity
+---
+ .../llvm-profgen/RISCV/disassemble-rvv.test   | 25 +++++++++++++++++++
+ .../tools/llvm-profgen/RISCV/lit.local.cfg    |  2 ++
+ llvm/tools/llvm-profgen/ProfiledBinary.cpp    | 10 +++-----
+ llvm/tools/llvm-profgen/ProfiledBinary.h      |  3 +++
+ 4 files changed, 34 insertions(+), 6 deletions(-)
+ create mode 100644 llvm/test/tools/llvm-profgen/RISCV/disassemble-rvv.test
+ create mode 100644 llvm/test/tools/llvm-profgen/RISCV/lit.local.cfg
+
+diff --git a/llvm/test/tools/llvm-profgen/RISCV/disassemble-rvv.test b/llvm/test/tools/llvm-profgen/RISCV/disassemble-rvv.test
+new file mode 100644
+index 000000000000..a975905b9725
+--- /dev/null
++++ b/llvm/test/tools/llvm-profgen/RISCV/disassemble-rvv.test
+@@ -0,0 +1,25 @@
++# REQUIRES: riscv-registered-target, lld
++
++# RUN: llvm-mc -triple=riscv64 -mattr=+zve32x -filetype=obj %s -o %t.o
++# RUN: ld.lld --image-base=0 -Ttext=0x1000 -e foo %t.o -o %t.exe
++# RUN: llvm-profgen --binary=%t.exe --output=/dev/null --show-disassembly-only 2>&1 \
++# RUN:   | FileCheck %s
++
++# CHECK-NOT: invalid instructions
++# CHECK: Disassembly of section .text
++# CHECK-NOT: <unknown>
++# CHECK: <foo>:
++# CHECK-NEXT: {{[0-9a-f]+}}:	vl2r.v	v2, (a0)
++# CHECK-NEXT: {{[0-9a-f]+}}:	vl4r.v	v4, (a0)
++# CHECK-NEXT: {{[0-9a-f]+}}:	ret
++# CHECK-NOT: <unknown>
++
++.attribute arch, "rv64i2p1_zve32x1p0_zvl32b1p0"
++
++.text
++.globl foo
++.type foo, @function
++foo:
++  vl2re8.v v2, (a0)
++  vl4re8.v v4, (a0)
++  ret
+diff --git a/llvm/test/tools/llvm-profgen/RISCV/lit.local.cfg b/llvm/test/tools/llvm-profgen/RISCV/lit.local.cfg
+new file mode 100644
+index 000000000000..a3d229815906
+--- /dev/null
++++ b/llvm/test/tools/llvm-profgen/RISCV/lit.local.cfg
+@@ -0,0 +1,2 @@
++if "RISCV" not in config.root.targets:
++    config.unsupported = True
+diff --git a/llvm/tools/llvm-profgen/ProfiledBinary.cpp b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+index e38146a64cb1..0c3b5a1d787d 100644
+--- a/llvm/tools/llvm-profgen/ProfiledBinary.cpp
++++ b/llvm/tools/llvm-profgen/ProfiledBinary.cpp
+@@ -750,7 +750,6 @@ void ProfiledBinary::setUpDisassembler(const ObjectFile *Obj) {
+   if (!MRI)
+     exitWithError("no register info for target " + TheTriple.str(), FileName);
+ 
+-  MCTargetOptions MCOptions;
+   AsmInfo.reset(TheTarget->createMCAsmInfo(*MRI, TheTriple, MCOptions));
+   if (!AsmInfo)
+     exitWithError("no assembly info for target " + TheTriple.str(), FileName);
+@@ -803,11 +802,10 @@ void ProfiledBinary::setUpDisassembler(const ObjectFile *Obj) {
+     exitWithError("no instruction info for target " + TheTriple.str(),
+                   FileName);
+ 
+-  MCContext Ctx(TheTriple, *AsmInfo, *MRI, *STI);
+-  std::unique_ptr<MCObjectFileInfo> MOFI(
+-      TheTarget->createMCObjectFileInfo(Ctx, /*PIC=*/false));
+-  Ctx.setObjectFileInfo(MOFI.get());
+-  DisAsm.reset(TheTarget->createMCDisassembler(*STI, Ctx));
++  Ctx = std::make_unique<MCContext>(TheTriple, *AsmInfo, *MRI, *STI);
++  MOFI.reset(TheTarget->createMCObjectFileInfo(*Ctx, /*PIC=*/false));
++  Ctx->setObjectFileInfo(MOFI.get());
++  DisAsm.reset(TheTarget->createMCDisassembler(*STI, *Ctx));
+   if (!DisAsm)
+     exitWithError("no disassembler for target " + TheTriple.str(), FileName);
+ 
+diff --git a/llvm/tools/llvm-profgen/ProfiledBinary.h b/llvm/tools/llvm-profgen/ProfiledBinary.h
+index e71292a613cd..4599fda32304 100644
+--- a/llvm/tools/llvm-profgen/ProfiledBinary.h
++++ b/llvm/tools/llvm-profgen/ProfiledBinary.h
+@@ -240,10 +240,13 @@ class ProfiledBinary {
+   std::vector<uint64_t> TextSegmentOffsets;
+ 
+   // Mutiple MC component info
++  MCTargetOptions MCOptions;
+   std::unique_ptr<const MCRegisterInfo> MRI;
+   std::unique_ptr<const MCAsmInfo> AsmInfo;
+   std::unique_ptr<const MCSubtargetInfo> STI;
+   std::unique_ptr<const MCInstrInfo> MII;
++  std::unique_ptr<MCContext> Ctx;
++  std::unique_ptr<MCObjectFileInfo> MOFI;
+   std::unique_ptr<MCDisassembler> DisAsm;
+   std::unique_ptr<const MCInstrAnalysis> MIA;
+   std::unique_ptr<MCInstPrinter> IPrinter;
+-- 
+2.98.0.rc2.307.g244b56dba8-goog
+

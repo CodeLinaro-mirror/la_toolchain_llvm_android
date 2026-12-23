@@ -310,6 +310,20 @@
     {
         "metadata": {
             "info": [],
+            "title": "[UPSTREAM] [llvm-profgen] Skip out-of-bounds symbols when disassembling sections (#248652)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/dc67b3a630ea593d4c7b582c0733c13fbac49967.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 651348
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
             "title": "[BACKPORT] [lld][ELF] Read implicit addends for REL relocations to MergeInputSection in ICF (#249038)"
         },
         "platforms": [
@@ -333,6 +347,76 @@
         "version_range": {
             "from": 639965,
             "until": 653262
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[BACKPORT] [llvm-profgen] Fix stack-use-after-return in setUpDisassembler (#254553)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/3594c86bbed6773f966f5bda0a2112e11311fdfa.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 653810
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[UPSTREAM] [llvm-profgen] Fix zero-range tracking in findDisjointRanges (#254617)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/638802fa3c6ac5cf3e98457fb75ff9a832b9ccff.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 653915
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[UPSTREAM] [llvm-profgen] Fail on DWARF loading errors (#254984)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/c83d46c3bf037233d66fb2f1803d008363d68d5d.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 654065
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[UPSTREAM] [llvm-profgen] Skip populating ProfileSymbolList for empty profiles (#254806)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/0118c7140431c82e6cb5638b65d308702d2cc161.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 654101
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[UPSTREAM] [llvm-profdata] Fix null-pointer dereference in show --show-prof-sym-list (#255480)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/0e3e652472242f1259c96c1e35a4d538af101cf0.patch",
+        "version_range": {
+            "from": 639965,
+            "until": 654277
         }
     },
     {
@@ -487,6 +571,20 @@
         "version_range": {
             "from": 649198,
             "until": 651616
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
+            "title": "[llvm-profgen] Validate function ranges against executable text sections"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "254634.patch",
+        "version_range": {
+            "from": 639965,
+            "until": null
         }
     }
 ]
