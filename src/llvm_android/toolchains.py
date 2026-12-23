@@ -41,11 +41,6 @@ class Toolchain:
         return self.path / 'bin' / 'clang++'
 
     @property
-    def cl(self) -> Path:
-        """Returns the path to windows c++ compiler."""
-        return self.path / 'bin' / 'clang-cl'
-
-    @property
     def ar(self) -> Path:
         """Returns the path to llvm-ar."""
         return self.path / 'bin' / 'llvm-ar'
@@ -59,11 +54,6 @@ class Toolchain:
     def lld(self) -> Path:
         """Returns the path to ld.lld."""
         return self.path / 'bin' / 'ld.lld'
-
-    @property
-    def lld_link(self) -> Path:
-        """Returns the path to lld-link."""
-        return self.path / 'bin' / 'lld-link'
 
     @property
     def rc(self) -> Path:

@@ -31,7 +31,7 @@ import context  # pylint: disable=unused-import
 
 from llvm_android.base_builders import Builder, LLVMBuilder
 from llvm_android.builder_registry import BuilderRegistry
-from llvm_android import (android_version, builders, build_info, configs, hosts, paths, source_manager, toolchain_errors, timer, toolchains, utils, win_sdk)
+from llvm_android import (android_version, builders, build_info, configs, hosts, paths, source_manager, toolchain_errors, timer, toolchains, utils)
 from llvm_android.version import Version
 
 def logger():
@@ -94,30 +94,25 @@ def build_llvm_for_windows(enable_assertions: bool,
                            swig_builder: Optional[builders.SwigBuilder],
                            full_build: bool,
                            build_simpleperf_readelf: bool):
-    config_list: List[configs.Config]
-    if win_sdk.is_enabled():
-        config_list = [configs.MSVCConfig()]
-    else:
-        config_list = [configs.MinGWConfig()]
+    config_list: List[configs.Config] = [configs.MinGWConfig()]
 
     win_builder = builders.WindowsToolchainBuilder(config_list)
     if win_builder.install_dir.exists():
         shutil.rmtree(win_builder.install_dir)
 
-    if not win_sdk.is_enabled():
-        # Build compiler-rt builtins
-        builders.WinBuiltinsBuilder().build()
+    # Build compiler-rt builtins
+    builders.WinBuiltinsBuilder().build()
 
-        # Build and install libcxxabi and libcxx and use them to build Clang.
-        libcxx_builder = builders.WinLibCxxBuilder(config_list)
-        libcxx_builder.enable_assertions = enable_assertions
-        libcxx_builder.build()
+    # Build and install libcxxabi and libcxx and use them to build Clang.
+    libcxx_builder = builders.WinLibCxxBuilder(config_list)
+    libcxx_builder.enable_assertions = enable_assertions
+    libcxx_builder.build()
 
-        # Also build a 32-bit Windows libc++ for use with the platform
-        # adb/fastboot.
-        libcxx32_builder = builders.WinLibCxxBuilder([configs.MinGWConfig(is_32_bit=True)])
-        libcxx32_builder.enable_assertions = enable_assertions
-        libcxx32_builder.build()
+    # Also build a 32-bit Windows libc++ for use with the platform
+    # adb/fastboot.
+    libcxx32_builder = builders.WinLibCxxBuilder([configs.MinGWConfig(is_32_bit=True)])
+    libcxx32_builder.enable_assertions = enable_assertions
+    libcxx32_builder.build()
 
     lldb_bins: Set[str] = set()
 
@@ -552,11 +547,10 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
         necessary_lib_files.add('libclang.lib')
 
     if with_runtimes:
-        if not (host.is_windows and win_sdk.is_enabled()):
-            necessary_lib_files |= {
-                'libc++.a',
-                'libc++abi.a',
-            }
+        necessary_lib_files |= {
+            'libc++.a',
+            'libc++abi.a',
+        }
         if host.is_linux:
             necessary_lib_files |= {
                 'libbolt_rt_instr.a',
@@ -573,7 +567,7 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
                 'libsimpleperf_readelf.a',
             }
 
-        if host.is_windows and not win_sdk.is_enabled():
+        if host.is_windows:
             necessary_lib_files.add('libwinpthread-1' + shlib_ext)
             # For Windows, add other relevant libraries.
             install_winpthreads(bin_dir, lib_dir)
@@ -1012,10 +1006,6 @@ def parse_args():
         help="If set, use 'git am' to patch instead of GNU 'patch'. ",)
 
     parser.add_argument(
-        '--windows-sdk',
-        help='Path to a Windows SDK. If set, it will be used instead of MinGW.')
-
-    parser.add_argument(
         "--builders-package",
         action="store_true",
         help="Skip pruning non-allowlisted binaries and install additional files in the final prebuilt archive")
@@ -1275,8 +1265,6 @@ def main():
     if need_windows or need_windows_libcxx:
         # Host sysroots are currently setup only for Windows.
         builders.HostSysrootsBuilder().build()
-        if args.windows_sdk:
-            win_sdk.set_path(Path(args.windows_sdk))
         win_builder, win_lldb_bins = build_llvm_for_windows(
             enable_assertions=args.enable_assertions,
             enable_lto=lto,

@@ -25,7 +25,7 @@ import shutil
 import subprocess
 from typing import cast, Dict, List, Optional, Set, Sequence
 
-from llvm_android import android_version, configs, constants, hosts, paths, timer, toolchains, utils, win_sdk
+from llvm_android import android_version, configs, constants, hosts, paths, timer, toolchains, utils
 from llvm_android.builder_registry import BuilderRegistry
 
 def logger():
@@ -101,9 +101,7 @@ class LibInfo:
     @property
     def _link_lib_suffix(self) -> str:
         target_os = self._config.target_os
-        if self._config.target_os.is_windows and win_sdk.is_enabled():
-            return '.lib'
-        elif self.static_lib:
+        if self.static_lib:
             return '.a'
         elif target_os.is_windows:
             return '.dll.a'
@@ -776,11 +774,9 @@ class LLVMBuilder(LLVMBaseBuilder):
         defines['LLVM_INCLUDE_DOCS'] = 'OFF' # We don't ship LLVM docs.
 
         defines['LLVM_TARGETS_TO_BUILD'] = ';'.join(sorted(self.llvm_targets))
-        if isinstance(self._config, configs.MSVCConfig):
-            defines['LLVM_BUILD_LLVM_C_DYLIB'] = 'OFF'
         # We don't need to release libLLVM.dll on Windows. And building llvm dylib on Windows
         # makes error in b/447215556.
-        elif self._config.target_os.is_darwin or self._config.target_os.is_linux:
+        if self._config.target_os.is_darwin or self._config.target_os.is_linux:
             defines['LLVM_BUILD_LLVM_DYLIB'] = 'ON'
 
         if self.build_tags:

@@ -17,10 +17,8 @@
 
 from pathlib import Path
 from typing import Dict, List, Optional
-import functools
-import json
 
-from llvm_android import (hosts, paths, toolchains, win_sdk)
+from llvm_android import (hosts, paths, toolchains)
 
 class Config:
     """Base configuration."""
@@ -473,70 +471,6 @@ class MinGWConfig(_BaseConfig):
         defines['LIBUNWIND_USE_COMPILER_RT'] = 'TRUE'
         defines['COMPILER_RT_USE_BUILTINS_LIBRARY'] = 'TRUE'
 
-        return defines
-
-
-class MSVCConfig(Config):
-    """Configuration for MSVC toolchain."""
-    target_os: hosts.Host = hosts.Host.Windows
-    is_cross_compiling: bool = True
-
-    # We still use lld but don't want -fuse-ld=lld in linker flags.
-    use_lld: bool = False
-
-    def get_c_compiler(self, toolchain: toolchains.Toolchain) -> Path:
-        return toolchain.cl
-
-    def get_cxx_compiler(self, toolchain: toolchains.Toolchain) -> Path:
-        return toolchain.cl
-
-    def get_linker(self, toolchain: toolchains.Toolchain) -> Optional[Path]:
-        return toolchain.lld_link
-
-    @functools.cached_property
-    def _read_env_setting(self) -> Dict[str, str]:
-        sdk_path = win_sdk.get_path()
-        assert sdk_path is not None
-        base_path = sdk_path / 'bin'
-        with (base_path / 'SetEnv.x64.json').open('r') as env_file:
-            env_setting = json.load(env_file)
-        return {key: ';'.join(str(base_path.joinpath(*v)) for v in value)
-                for key, value in env_setting['env'].items()}
-
-    @property
-    def llvm_triple(self) -> str:
-        return 'x86_64-pc-windows-msvc',
-
-    @property
-    def cflags(self) -> List[str]:
-        return super().cflags + [
-            '-w',
-            '-fuse-ld=lld',
-            f'--target={self.llvm_triple}',
-            '-fms-compatibility-version=19.10',
-            '-D_HAS_EXCEPTIONS=1',
-            '-D_CRT_STDIO_ISO_WIDE_SPECIFIERS'
-        ]
-
-    @property
-    def ldflags(self) -> List[str]:
-        return super().ldflags + [
-            '/MANIFEST:NO',
-            '/dynamicbase',
-            '/nxcompat',
-            '/highentropyva',
-            '/Brepro',
-        ]
-
-    @property
-    def env(self) -> Dict[str, str]:
-        return self._read_env_setting
-
-    @property
-    def cmake_defines(self) -> Dict[str, str]:
-        defines = super().cmake_defines
-        defines['CMAKE_POLICY_DEFAULT_CMP0091'] = 'NEW'
-        defines['CMAKE_MSVC_RUNTIME_LIBRARY'] = 'MultiThreaded'
         return defines
 
 
