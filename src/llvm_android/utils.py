@@ -148,7 +148,8 @@ def chdir_context(directory):
         os.chdir(prev_dir)
 
 
-def prebuilt_repo_upload(prebuilt_dir: Path, host: str, topic: str, hashtag: str, is_testing: bool):
+def prebuilt_repo_upload(prebuilt_dir: Path, host: str, topic: str,
+                         hashtag: str | None = None):
     """ Upload CL in a prebuilt clang dir. """
     prebuilt_dir = prebuilt_dir / 'clang' / 'host' / host
     if hashtag:
@@ -162,9 +163,6 @@ def prebuilt_repo_upload(prebuilt_dir: Path, host: str, topic: str, hashtag: str
            '-o', 'uploadvalidator~skip', # Ignore blocked keyword checker
            f'--push-option=topic={topic}',
            f'--hashtag={hashtag}',]
-    if is_testing:
-        # -2 a testing prebuilt so we don't accidentally submit it.
-        cmd.append('--label=Code-Review-2')
     check_output(cmd, cwd=prebuilt_dir)
 
 
@@ -279,3 +277,15 @@ def get_executable_segment_flags(binary_path: Path) -> str:
                      if 'E' in m.group(1)), "")
     except Exception as e:
         raise RuntimeError(f"Failed to read executable segment flags for {binary_path}: {e}")
+
+
+def format_bug(bug: str) -> str:
+    """Formats a bug for use in a commit message.
+
+    Bugs might be a number, in which case they're a buganizer reference to be
+    formatted. If not, assume the user knows what they're doing and just return
+    the string as-is.
+    """
+    if bug.isnumeric():
+        return f'http://b/{bug}'
+    return bug

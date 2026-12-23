@@ -198,18 +198,6 @@ def validity_check(host, install_dir, clang_version_major):
     return True
 
 
-def format_bug(bug):
-    """Formats a bug for use in a commit message.
-
-    Bugs might be a number, in which case they're a buganizer reference to be
-    formatted. If not, assume the user knows what they're doing and just return
-    the string as-is.
-    """
-    if bug.isnumeric():
-        return f'http://b/{bug}'
-    return bug
-
-
 def rewrite_manifest(manifest: str, aosp_manifest: str):
     """Rewrites the manifest to use the aosp remote and mirror branches."""
     tree = ET.parse(manifest)
@@ -242,8 +230,7 @@ def rewrite_manifest(manifest: str, aosp_manifest: str):
 
 
 def update_clang(prebuilt_dir: Path, host, build_number, use_current_branch,
-                 download_dir, bug, manifest, aosp_manifest, overwrite, do_validity_check,
-                 is_testing):
+                 download_dir, bug, manifest, aosp_manifest, overwrite, do_validity_check):
     prebuilt_dir = prebuilt_dir / 'clang' / 'host' / host
     os.chdir(prebuilt_dir)
 
@@ -255,10 +242,6 @@ def update_clang(prebuilt_dir: Path, host, build_number, use_current_branch,
             ['repo', 'start', branch_name, '.'])
 
     package = f'{download_dir}/clang-{build_number}-{host}.tar.xz'
-
-    # Handle legacy versions of packages (like those from aosp/llvm-r365631).
-    if not os.path.exists(package) and host == 'windows-x86':
-        package = f'{download_dir}/clang-{build_number}-windows-x86-64.tar.xz'
 
     build_info_file = f'{download_dir}/BUILD_INFO-{host}'
     manifest_file = f'{download_dir}/{manifest}'
@@ -324,11 +307,9 @@ def update_clang(prebuilt_dir: Path, host, build_number, use_current_branch,
         '',
         f'clang {clang_version_full} (based on {svn_revision}) from build {build_number}.'
     ]
-    if is_testing:
-        message_lines.append('Note: This prebuilt is from testing branch.')
     if bug is not None:
         message_lines.append('')
-        message_lines.append(f'Bug: {format_bug(bug)}')
+        message_lines.append(f'Bug: {utils.format_bug(bug)}')
     message_lines.append('Test: N/A')
     message = '\n'.join(message_lines)
     utils.check_call(['git', 'commit', '-m', message])
@@ -391,7 +372,6 @@ def main():
         branch = output.split()[0]
 
     logger().info('Using branch: %s', branch)
-    is_testing = branch == 'aosp-llvm-toolchain-testing'
 
     try:
         if do_fetch:
@@ -411,15 +391,13 @@ def main():
         for host in hosts:
             update_clang(prebuilt_dir, host, args.build, args.use_current_branch,
                          download_dir, args.bug, manifest, aosp_manifest, args.overwrite,
-                         not args.no_validity_check, is_testing)
+                         not args.no_validity_check)
 
         if args.repo_upload:
             topic = f'clang-prebuilt-{args.build}'
-            if is_testing:
-                topic = topic.replace('prebuilt', 'testing-prebuilt')
 
             for host in hosts:
-                utils.prebuilt_repo_upload(prebuilt_dir, host, topic, args.hashtag, is_testing)
+                utils.prebuilt_repo_upload(prebuilt_dir, host, topic, args.hashtag)
     finally:
         if do_cleanup:
             shutil.rmtree(download_dir)

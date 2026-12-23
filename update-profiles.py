@@ -65,18 +65,6 @@ class ArgParser(argparse.ArgumentParser):
         return super().parse_args(args, namespace)
 
 
-def format_bug(bug):
-    """Formats a bug for use in a commit message.
-
-    Bugs might be a number, in which case they're a buganizer reference to be
-    formatted. If not, assume the user knows what they're doing and just return
-    the string as-is.
-    """
-    if bug.isnumeric():
-        return f'http://b/{bug}'
-    return bug
-
-
 def update_profiles(download_dir, host, build_number, bug):
     profiles_dir = paths.PREBUILTS_DIR / 'clang' / 'host' / host / 'profiles'
     profiles_dir.mkdir(parents=True, exist_ok=True)
@@ -100,7 +88,7 @@ def update_profiles(download_dir, host, build_number, bug):
         message_lines = [f'Check in profiles from build {build_number}']
         message_lines.append('')
         if bug is not None:
-            message_lines.append(f'Bug: {format_bug(bug)}')
+            message_lines.append(f'Bug: {utils.format_bug(bug)}')
         message_lines.append('Test: N/A')
         message = '\n'.join(message_lines)
         utils.check_call(['git', 'commit', '-m', message])
@@ -143,7 +131,7 @@ def main():
             topic = f'profiles-update-{updated[0][1]}'
             prebuilt_dir = paths.PREBUILTS_DIR
             for host, _ in updated:
-                utils.prebuilt_repo_upload(prebuilt_dir, host, topic, None, False)
+                utils.prebuilt_repo_upload(prebuilt_dir, host, topic)
 
     finally:
         shutil.rmtree(download_dir)
