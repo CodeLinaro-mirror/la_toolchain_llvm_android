@@ -1529,10 +1529,6 @@ class WindowsToolchainBuilder(base_builders.LLVMBuilder):
     ninja_targets: List[str] = ['all', 'lldb-tblgen']
 
     @property
-    def _is_msvc(self) -> bool:
-        return isinstance(self._config, configs.MSVCConfig)
-
-    @property
     def llvm_targets(self) -> Set[str]:
         return constants.ANDROID_TARGETS
 
@@ -1578,11 +1574,10 @@ class WindowsToolchainBuilder(base_builders.LLVMBuilder):
     @property
     def ldflags(self) -> List[str]:
         ldflags = super().ldflags
-        if not self._is_msvc:
-            # Use -static-libgcc to link libunwind statically (-l:libunwind.a).
-            ldflags.append('-static-libgcc')
-            # This can't go in MinGWConfig or it will also be used for building libunwind itself.
-            ldflags.append('-unwindlib=libunwind')
+        # Use -static-libgcc to link libunwind statically (-l:libunwind.a).
+        ldflags.append('-static-libgcc')
+        # This can't go in MinGWConfig or it will also be used for building libunwind itself.
+        ldflags.append('-unwindlib=libunwind')
         return ldflags
 
     @property
