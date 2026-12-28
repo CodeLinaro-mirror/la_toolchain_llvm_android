@@ -558,12 +558,6 @@ class LLVMBaseBuilder(CMakeBuilder):  # pylint: disable=abstract-method
 
         return defines
 
-    @property
-    def cflags(self) -> List[str]:
-        # TODO: Remove this once the platform libc++ is updated past LLVM 15.
-        # http://b/175635923
-        return super().cflags + ["-D_LIBCPP_AVAILABILITY_HAS_NO_VERBOSE_ABORT=1"]
-
 
 class LLVMRuntimeBuilder(LLVMBaseBuilder):  # pylint: disable=abstract-method
     """Base builder for llvm runtime libs."""
@@ -786,11 +780,6 @@ class LLVMBuilder(LLVMBaseBuilder):
 
         defines['CLANG_VENDOR'] = 'Android ({}, {}based on {})'.format(
             self.build_name, tags_str, self.svn_revision)
-
-        defines['LLVM_BUILD_RUNTIME'] = 'ON'
-
-        # Disable LLVM :: Bindings/Go/go.test
-        defines['LLVM_INCLUDE_GO_TESTS'] = 'OFF'
 
         if self._config.target_os.is_darwin:
             defines['HAVE_LIBCOMPRESSION'] = '1'
