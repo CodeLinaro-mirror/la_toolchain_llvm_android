@@ -104,17 +104,11 @@ class Stage1Builder(base_builders.LLVMBuilder):
     @property
     def cmake_defines(self) -> Dict[str, str]:
         defines = super().cmake_defines
-        defines['CLANG_ENABLE_ARCMT'] = 'OFF'
         if not self.build_extra_tools:
             defines['CLANG_ENABLE_STATIC_ANALYZER'] = 'OFF'
             defines['CLANG_TIDY_ENABLE_STATIC_ANALYZER'] = 'OFF'
 
         defines['LLVM_BUILD_TOOLS'] = 'ON'
-
-        # Do not build compiler-rt for Darwin.  We don't ship host (or any
-        # prebuilt) runtimes for Darwin anyway.
-        if self._config.target_os.is_darwin:
-            defines['LLVM_BUILD_EXTERNAL_COMPILER_RT'] = 'ON'
 
         # Don't build libfuzzer as part of the first stage build.
         defines['COMPILER_RT_BUILD_LIBFUZZER'] = 'OFF'
@@ -253,11 +247,6 @@ class Stage2Builder(base_builders.LLVMBuilder):
             defines['LLVM_PROFDATA'] = str(llvm_profdata)
         elif self.profdata_file:
             defines['LLVM_PROFDATA_FILE'] = str(self.profdata_file)
-
-        # Do not build compiler-rt for Darwin.  We don't ship host (or any
-        # prebuilt) runtimes for Darwin anyway.
-        if self._config.target_os.is_darwin:
-            defines['LLVM_BUILD_EXTERNAL_COMPILER_RT'] = 'ON'
 
         # Embed ARM64 models for optimizing ARM64 AOSP / NDK.
         if self.enable_mlgo:
@@ -480,16 +469,6 @@ class CompilerRTBuilder(base_builders.LLVMRuntimeBuilder):
         # HandleLLVMOptions.cmake that determines the value of
         # LLVM_FORCE_SMALLFILE_FOR_ANDROID and _FILE_OFFSET_BITS.
         defines['ANDROID_NATIVE_API_LEVEL'] = str(self._config.api_level)
-        # The fuzzer's isolated copy of libc++ is configured using
-        # -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY, which breaks some of
-        # the feature detection. Set some settings manually. These settings are
-        # passed through to a libc++ CMake invocation by `add_custom_libcxx` in
-        # compiler-rt/cmake/Modules/AddCompilerRT.cmake.
-        # TODO: Once github.com/llvm/llvm-project/pull/70534 is merged, these
-        # settings can be removed.
-        defines['LIBCXX_HAS_PTHREAD_LIB'] = 'OFF'
-        defines['LIBCXX_HAS_RT_LIB'] = 'OFF'
-        defines['LIBCXXABI_HAS_PTHREAD_LIB'] = 'OFF'
         # FIXME: Disable WError build until upstream fixed the compiler-rt
         # personality routine warnings caused by r309226.
         # defines['COMPILER_RT_ENABLE_WERROR'] = 'ON'
@@ -1546,11 +1525,6 @@ class WindowsToolchainBuilder(base_builders.LLVMBuilder):
     @property
     def cmake_defines(self) -> Dict[str, str]:
         defines = super().cmake_defines
-        # Don't build compiler-rt, libcxx etc. for Windows
-        defines['LLVM_BUILD_RUNTIME'] = 'OFF'
-        # Build clang-tidy/clang-format for Windows.
-        defines['LLVM_TOOL_CLANG_TOOLS_EXTRA_BUILD'] = 'ON'
-        defines['LLVM_TOOL_OPENMP_BUILD'] = 'OFF'
         # Don't build tests for Windows.
         defines['LLVM_INCLUDE_TESTS'] = 'OFF'
         defines['LLVM_NATIVE_TOOL_DIR'] = str(self.toolchain.build_path / 'bin')
