@@ -15,7 +15,6 @@
 #
 # pylint: disable=not-callable
 
-import contextlib
 import datetime
 import logging
 import os
@@ -27,7 +26,7 @@ import subprocess
 import sys
 from typing import Dict, List
 
-from llvm_android import constants, hosts, paths
+from llvm_android import hosts, paths
 
 ORIG_ENV = dict(os.environ)
 
@@ -98,12 +97,6 @@ def extract_tarball(output_dir, input, args=[]):
     check_call(['tar', '-xC', str(output_dir), '-f', str(input)] + args, env=tar_env)
 
 
-def is_available_mac_ver(ver: str) -> bool:
-    """Returns whether a version string is equal to or under MAC_MIN_VERSION."""
-    _parse_version = lambda ver: list(int(v) for v in ver.split('.'))
-    return _parse_version(ver) <= _parse_version(constants.MAC_MIN_VERSION)
-
-
 def list2cmdline(args: List[str]) -> str:
     """Joins arguments into a Bourne-shell cmdline.
 
@@ -136,16 +129,6 @@ def check_gcertstatus() -> None:
     except subprocess.CalledProcessError:
         print('Run prodaccess before executing this script.')
         raise
-
-
-@contextlib.contextmanager
-def chdir_context(directory):
-    prev_dir = os.getcwd()
-    try:
-        os.chdir(directory)
-        yield
-    finally:
-        os.chdir(prev_dir)
 
 
 def prebuilt_repo_upload(prebuilt_dir: Path, host: str, topic: str,

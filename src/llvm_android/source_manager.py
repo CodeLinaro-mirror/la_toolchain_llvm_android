@@ -17,6 +17,7 @@
 Package to manage LLVM sources when building a toolchain.
 """
 
+import contextlib
 import logging
 from pathlib import Path
 from typing import Optional
@@ -41,9 +42,8 @@ def logger():
     return logging.getLogger(__name__)
 
 
-def apply_patches(source_dir, svn_version, patch_json, patch_dir, git_am,
-                  failure_mode):
-    """Apply patches in $patch_dir/$patch_json to $source_dir.
+def apply_patches(source_dir, svn_version, patch_json, git_am, failure_mode):
+    """Apply patches in $patch_json to $source_dir.
 
     Invokes external/toolchain-utils/llvm_tools/patch_manager.py to apply the
     patches.
@@ -58,14 +58,14 @@ def apply_patches(source_dir, svn_version, patch_json, patch_dir, git_am,
         '--failure_mode', failure_mode
     ]
 
-    patch_dir = os.getcwd()
+    cwd = os.getcwd()
     if git_am:
         patch_manager_cmd.append('--git_am')
         # Run git am in the source directory
-        patch_dir=source_dir
+        cwd = source_dir
 
     try:
-        return utils.check_output(patch_manager_cmd, cwd=patch_dir)
+        return utils.check_output(patch_manager_cmd, cwd=cwd)
     except subprocess.CalledProcessError as e:
         # These get dropped, which can be hard to debug. Surface them here.
         logging.error("patch_manager failed; stdout:\n%s", e.stdout)
@@ -207,7 +207,7 @@ def setup_temp_llvm_project(tmp_source_dir, git_am, llvm_rev) -> None:
         logger().info(f'Fetching {llvm_rev} from {LLVM_PROJECT_GIT_URL}')
         if not os.path.exists(tmp_source_dir):
             os.makedirs(tmp_source_dir)
-        with utils.chdir_context(tmp_source_dir):
+        with contextlib.chdir(tmp_source_dir):
             cmd = ['git', 'init']
             subprocess.check_call(cmd)
             cmd = ['git', 'remote', 'add', 'origin', LLVM_PROJECT_GIT_URL]
@@ -239,13 +239,13 @@ def setup_sources(git_am=False, llvm_rev=None, skip_apply_patches=False, continu
     if not skip_apply_patches:
         failure_mode = 'continue' if continue_on_patch_errors else 'fail'
         patch_output = apply_patches(tmp_source_dir, svn_version, patch_json,
-                                     patch_dir, git_am, failure_mode)
+                                     git_am, failure_mode)
 
         if android_version.is_llvm_next():
             logger().info('Applying ToT Patches');
             tot_json = os.path.join(patch_dir, 'TOT.json')
             tot_patch_output = apply_patches(tmp_source_dir, svn_version, tot_json,
-                                                patch_dir, git_am, failure_mode)
+                                             git_am, failure_mode)
             tot_patch_output = tot_patch_output.replace("The following", "The following tot")
             logger().info(tot_patch_output)
 
@@ -297,7 +297,7 @@ def try_set_git_remote(source_dir):
     if not git_dir.is_dir():
         return (None, None)
 
-    with utils.chdir_context(git_dir):
+    with contextlib.chdir(git_dir):
         remote, url = get_git_remote_url()
         if url != AOSP_URL:
             if not remote:
@@ -307,11 +307,8 @@ def try_set_git_remote(source_dir):
                     link = utils.check_output(['readlink', 'config']).strip()
                     utils.check_call(['rm', '-f', 'config'])
                     utils.check_call(['cp', link, 'config'])
-                if remote:
-                    utils.check_call(
-                        ['git', 'remote', 'set-url', remote, AOSP_URL])
-                else:
-                    utils.check_call(['git', 'remote', 'add', remote, AOSP_URL])
+                utils.check_call(
+                    ['git', 'remote', 'set-url', remote, AOSP_URL])
                 remote, url = get_git_remote_url(remote)
             except:
                 pass
