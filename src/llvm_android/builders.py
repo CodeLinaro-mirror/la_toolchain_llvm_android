@@ -317,10 +317,6 @@ class BuiltinsBuilder(base_builders.LLVMRuntimeBuilder):
     @property
     def config_list(self) -> List[configs.Config]:
         result = configs.android_configs(platform=False)
-        # There is no NDK for riscv64, use the platform config instead.
-        riscv64 = configs.AndroidRiscv64Config()
-        riscv64.platform = True
-        result.append(riscv64)
         # LFI only uses platform config
         result.extend(configs.android_lfi_configs())
         result.append(configs.BaremetalAArch64Config())
@@ -586,15 +582,6 @@ class LibUnwindBuilder(base_builders.LLVMRuntimeBuilder):
 
         # LFI only needs the platform
         result.extend(configs.android_lfi_configs())
-
-        # riscv64 needs a copy with hidden symbols for use while building
-        # the runtimes, but doesn't have an NDK sysroot.  Make a copy
-        # targeting the platform with hidden symbols.
-        riscv64 = configs.AndroidRiscv64Config()
-        riscv64.platform = True
-        riscv64.extra_config = {'is_exported': False}
-
-        result.append(riscv64)
 
         return result
 
@@ -1032,8 +1019,7 @@ class DeviceSysrootsBuilder(base_builders.Builder):
         dest_lib = sysroot / 'usr' / 'lib' / config.ndk_sysroot_triple
         shutil.copytree(src_lib, dest_lib, symlinks=True)
 
-        # Remove the NDK's libcompiler_rt-extras.  Also remove the NDK libc++,
-        # except for the riscv64 sysroot which doesn't have these files.
+        # Remove the NDK's libcompiler_rt-extras and libc++.
         (dest_lib / 'libcompiler_rt-extras.a').unlink()
         (dest_lib / 'libc++abi.a').unlink()
         (dest_lib / 'libc++_static.a').unlink()
