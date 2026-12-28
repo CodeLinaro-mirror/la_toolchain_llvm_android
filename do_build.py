@@ -266,7 +266,6 @@ def install_wrappers(llvm_install_path: Path, llvm_next=False) -> None:
     # doesn't exist.
     if not clang_real_path.exists():
         clang_path.rename(clang_real_path)
-    clang_tidy_real_path = clang_tidy_path.parent / (clang_tidy_path.name + '-real')
     if not clang_tidy_real_path.exists():
         clang_tidy_path.rename(clang_tidy_real_path)
     clang_path.unlink(missing_ok=True)
@@ -601,8 +600,6 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
         if necessary_lib_file.startswith('libc++') and (host.is_linux or host.is_windows):
             # libc++ is packaged under a triple-specific subdirectory for Linux and Windows
             # but is present in lib/ for Darwin.
-            if host.is_darwin:
-                verify_file_exists(lib_dir, necessary_lib_file)
             if necessary_lib_file.endswith('.a'):
                 verify_file_exists(lib_dir / 'i686-w64-windows-gnu', necessary_lib_file)
                 verify_file_exists(lib_dir / 'x86_64-w64-windows-gnu', necessary_lib_file)
@@ -1053,12 +1050,6 @@ def preset(target, preset_name):
     elif target.startswith("darwin"):
         if preset_name.upper() == "RELEASE":
             return [True, True, False, False]
-    elif target.startswith("windows"):
-        match preset_name.upper():
-            case "RELEASE":
-                return [True, True, False, False]
-            case "FAST":
-                return [False, False, False, False]
     raise ValueError(f"Unknown preset {preset_name} for {target}")
 
 def main():
