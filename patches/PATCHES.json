@@ -584,7 +584,7 @@
         "rel_patch_path": "254634.patch",
         "version_range": {
             "from": 639965,
-            "until": null
+            "until": 639966
         }
     }
 ]
