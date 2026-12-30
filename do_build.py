@@ -165,18 +165,6 @@ def build_llvm_for_windows(enable_assertions: bool,
                 win_builder.output_dir / 'lib',
                 libsimpleperf_readelf_builder.install_dir,
                 extra_libs=extra_libs)
-            # TODO(b/435461051): Remove '-ucrt' mirror once Soong stops
-            # referencing 'x86_64-w64-windows-gnu-ucrt'.
-            ucrt_dir = (
-                libsimpleperf_readelf_builder.output_toolchain.path
-                / 'lib' / 'x86_64-w64-windows-gnu-ucrt'
-            )
-            ucrt_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(
-                libsimpleperf_readelf_builder.install_dir
-                / libsimpleperf_readelf_builder.target_libname,
-                ucrt_dir / libsimpleperf_readelf_builder.target_libname,
-            )
         else:
             libsimpleperf_readelf_builder.enable_assertions = enable_assertions
             libsimpleperf_readelf_builder.build()
@@ -603,11 +591,6 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
             if necessary_lib_file.endswith('.a'):
                 verify_file_exists(lib_dir / 'i686-w64-windows-gnu', necessary_lib_file)
                 verify_file_exists(lib_dir / 'x86_64-w64-windows-gnu', necessary_lib_file)
-                # TODO(b/435461051): Remove '-ucrt' verification once Soong and
-                # android_rust stop referencing '*-w64-windows-gnu-ucrt'.
-                if host.is_linux:
-                    verify_file_exists(lib_dir / 'i686-w64-windows-gnu-ucrt', necessary_lib_file)
-                    verify_file_exists(lib_dir / 'x86_64-w64-windows-gnu-ucrt', necessary_lib_file)
             if host.is_linux:
                 for config in configs.linux_runtime_configs():
                     verify_file_exists(lib_dir / config.llvm_triple, necessary_lib_file)
@@ -615,9 +598,6 @@ def package_toolchain(toolchain_builder: LLVMBuilder,
         elif necessary_lib_file == 'libsimpleperf_readelf.a' and host.is_linux:
             verify_file_exists(lib_dir / host_config.llvm_triple, necessary_lib_file)
             verify_file_exists(lib_dir / 'x86_64-w64-windows-gnu', necessary_lib_file)
-            # TODO(b/435461051): Remove '-ucrt' verification once Soong stops
-            # referencing 'x86_64-w64-windows-gnu-ucrt'.
-            verify_file_exists(lib_dir / 'x86_64-w64-windows-gnu-ucrt', necessary_lib_file)
         else:
             verify_file_exists(lib_dir, necessary_lib_file)
 
