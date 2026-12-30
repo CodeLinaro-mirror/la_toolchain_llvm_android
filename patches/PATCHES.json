@@ -872,6 +872,20 @@
     {
         "metadata": {
             "info": [],
+            "title": "[UPSTREAM] [SDAG] Ensure load is included in output chain of sincos expansion (#140525)"
+        },
+        "platforms": [
+            "android"
+        ],
+        "rel_patch_path": "cherry/c9d62491981fe720c1b3255fa2f9ddf744590c65.patch",
+        "version_range": {
+            "from": 574158,
+            "until": 576018
+        }
+    },
+    {
+        "metadata": {
+            "info": [],
             "title": "[UPSTREAM] [ELF] Postpone ASSERT error"
         },
         "platforms": [
