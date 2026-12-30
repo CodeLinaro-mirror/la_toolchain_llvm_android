@@ -129,7 +129,7 @@ class Stage1Builder(base_builders.LLVMBuilder):
     def test(self) -> None:
         with timer.Timer('stage1_test'):
             self._ninja(['check-clang', 'check-llvm', 'check-clang-tools'])
-        # stage1 cannot run check-cxx yet
+            self._test_cxx()
 
 
 class Stage2Builder(base_builders.LLVMBuilder):

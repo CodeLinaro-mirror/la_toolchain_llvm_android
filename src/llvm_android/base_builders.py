@@ -892,6 +892,15 @@ class LLVMBuilder(LLVMBaseBuilder):
                 # Do not build benchmarks (only need the RUNTIMES_* version of this
                 # flag).  See b/386218327 - configure step of google-benchmark is broken.
                 defines[f'RUNTIMES_{triple}_LIBCXX_INCLUDE_BENCHMARKS'] = 'OFF'
+                defines[f'RUNTIMES_{triple}_LIBCXX_TEST_CONFIG'] = str(
+                    paths.LIBCXX_LINUX_TEST_CONFIG
+                )
+                defines[f'RUNTIMES_{triple}_ANDROID_LIBCXX_TEST_COMPILE_FLAGS'] = ' '.join(
+                    _config.cflags
+                )
+                defines[f'RUNTIMES_{triple}_ANDROID_LIBCXX_TEST_LINK_FLAGS'] = ' '.join(
+                    _config.ldflags
+                )
 
                 for base in ('BUILTINS', 'RUNTIMES'):
                     if _config.sysroot:
@@ -919,10 +928,6 @@ class LLVMBuilder(LLVMBaseBuilder):
                     # necessary to pass -lc++abi explicitly.
                     defines[f'{base}_{triple}_LIBCXX_ENABLE_ABI_LINKER_SCRIPT'] = 'OFF'
                     defines[f'{base}_{triple}_LIBCXX_ENABLE_STATIC_ABI_LIBRARY'] = 'ON'
-
-                    # Set LIBCXX variables for compiler and linker flags for tests.
-                    defines[f'{base}_{triple}_LIBCXX_TEST_COMPILER_FLAGS'] = cxxflags_str
-                    defines[f'{base}_{triple}_LIBCXX_TEST_LINKER_FLAGS'] = ldflags_str
 
                     # Don't let libclang_rt.*_cxx.a depend on libc++abi.
                     defines[f'{base}_{triple}_SANITIZER_ALLOW_CXXABI'] = 'OFF'
@@ -956,28 +961,79 @@ class LLVMBuilder(LLVMBaseBuilder):
         """Gets the built Toolchain."""
         return toolchains.Toolchain(self.install_dir, self.output_dir)
 
+    def _can_execute_linux_triple(self, triple: str, host_arch: hosts.Arch) -> bool:
+        """Returns whether binaries for a Linux triple can execute natively on host_arch."""
+        if host_arch == hosts.Arch.X86_64:
+            return triple.startswith(('x86_64-', 'i386-', 'i686-'))
+        if host_arch == hosts.Arch.AARCH64:
+            return triple.startswith('aarch64-')
+        return False
+
+    def _cxx_test_env(self, triple: str) -> Dict[str, str]:
+        """Returns lit environment variables for check-cxx-<triple>."""
+        # sys_info.zdump.pass.cpp fails on glinux, b/448145616.
+        filter_out: List[str] = [r'sys_info\.zdump\.pass\.cpp']
+        if triple in ('x86_64-unknown-linux-gnu', 'i386-unknown-linux-gnu'):
+            # glibc 2.17 <stdio.h> re-defines getc/putc macros on double
+            # inclusion via __need_FILE, after libc++'s <stdio.h> guard has
+            # already run its #undefs.
+            filter_out.extend([
+                r'stdio_h\.compile\.pass\.cpp',
+                r'c\.files/cstdio\.pass\.cpp',
+            ])
+        if 'linux-musl' in triple:
+            # musl's pthread_join(pthread_self()) deadlocks instead of returning
+            # EDEADLK, and setlocale() accepts arbitrary nonexistent locale
+            # names (breaking selftest/dsl/dsl.sh.py::test_nonexistent_locale).
+            filter_out.extend([
+                r'join\.deadlock\.pass\.cpp',
+                r'selftest/dsl/dsl\.sh\.py',
+            ])
+        if triple == 'aarch64-unknown-linux-musl':
+            # Unsigned wchar_t makes WCHAR_MAX == WEOF under ABI v1; upstream
+            # XFAILs aarch64-*-linux-gnu but omits aarch64-*-linux-musl.
+            filter_out.append(r'setfill_wchar_max\.pass\.cpp')
+        if triple.startswith(('i386-', 'i686-')):
+            # -march=i686 disables SSE2 and uses x87 80-bit floating point,
+            # causing double-rounding and excess-precision failures in 3-arg
+            # std::hypot and constant_wrapper double equality checks.
+            filter_out.extend([
+                r'c\.math/cmath\.pass\.cpp',
+                r'func\.wrap\.ref\.ctor/constant_wrapper_(ptr|ref)\.pass\.cpp',
+            ])
+        if triple == 'i686-unknown-linux-musl':
+            filter_out.extend([
+                # Same 32-bit x86 failure already disabled for i386-gnu
+                # (https://github.com/llvm/llvm-project/issues/113265).
+                r'charconv\.msvc/test\.pass\.cpp',
+                # musl 1.2+ uses 64-bit time_t on 32-bit i686.
+                r'fs\.op\.last_write_time/last_write_time\.pass\.cpp',
+                # Clang sets __STDCPP_DEFAULT_NEW_ALIGNMENT__=4 on i686-musl
+                # while musl defines alignof(max_align_t)=8.
+                r'max_align_t\.compile\.pass\.cpp',
+                r'new_alignment\.sh\.cpp',
+                r'string\.capacity/allocation_size\.pass\.cpp',
+                r'delete_align_val_t_replace\.pass\.cpp',
+                r'new\.size_align(_nothrow)?\.replace(\.indirect)?\.pass\.cpp',
+            ])
+        return {'LIT_FILTER_OUT': '|'.join(filter_out)}
+
+    def _test_cxx(self) -> None:
+        if not hosts.build_host().is_linux:
+            return
+        host_arch = hosts.build_arch()
+        for triple in sorted(self.runtimes_triples):
+            if self._can_execute_linux_triple(triple, host_arch):
+                self._ninja([f'check-cxx-{triple}'], self._cxx_test_env(triple))
+
     def test(self) -> None:
         with timer.Timer('stage2_test'):
             # newer test tools like dexp, clang-query, c-index-test
             # need libedit.so.*, libxml2.so.*, etc. in stage2/lib.
             self._install_lib_deps(self.output_dir / 'lib')
-            # Only run check-cxx for x86/x86_64 glibc triples on an x86_64 host;
-            # musl cannot run check-cxx yet and arm/aarch64 cannot execute on an
-            # x86_64 host.
-            # TODO: Pass --sysroot to check-cxx (e.g. via LIBCXX_TEST_CONFIG) so
-            # tests use the prebuilt sysroot instead of host headers/libraries.
-            if (hosts.build_host().is_linux and hosts.build_arch() == hosts.Arch.X86_64
-                    and not isinstance(self._config, configs.LinuxMuslConfig)):
-                cxx_triples = [triple for triple in sorted(self.runtimes_triples)
-                               if 'linux-musl' not in triple
-                               and 'arm' not in triple
-                               and 'aarch64' not in triple]
-            else:
-                cxx_triples = []
-            checks = ['check-clang', 'check-llvm', 'check-clang-tools'] + ['check-cxx-' + triple for triple in cxx_triples]
+            checks = ['check-clang', 'check-llvm', 'check-clang-tools']
             # clangd tests fail intermittently. https://github.com/llvm/llvm-project/issues/64964
-            # sys_info.zdump.pass.cpp fails on glinux, b/448145616.
-            check_env = {'LIT_FILTER_OUT': 'clangd|sys_info.zdump.pass.cpp'}
+            check_env = {'LIT_FILTER_OUT': 'clangd'}
             if isinstance(self._config, configs.LinuxMuslConfig):
                 # ProgramEnvTest.TestExecuteEmptyEnvironment doesn't work for musl with
                 # relinterp enabled because LD_LIBRARY_PATH has to be set to find
@@ -995,3 +1051,4 @@ class LLVMBuilder(LLVMBaseBuilder):
                 # to discover and disable the exact set of flaky tests.
                 return
             self._ninja(checks, check_env)
+            self._test_cxx()

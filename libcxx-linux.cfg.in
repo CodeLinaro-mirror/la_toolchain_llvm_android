@@ -1,0 +1,99 @@
+#
+# Copyright (C) 2026 The Android Open Source Project
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#      http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Testing configuration for LLVM's libc++ on Linux using the hermetic prebuilt
+# sysroots (glibc and musl).
+
+import os
+import shlex
+import site
+
+site.addsitedir(os.path.join('@LIBCXX_SOURCE_DIR@', 'utils'))
+
+import libcxx.test.config
+import libcxx.test.features
+import libcxx.test.params
+
+
+def _cmake_bool(val: str) -> bool:
+    return val.upper() in ('1', 'ON', 'TRUE', 'YES')
+
+
+sysroot = '@CMAKE_SYSROOT@'
+is_musl = _cmake_bool('@LIBCXX_HAS_MUSL_LIBC@')
+
+flags = []
+if _cmake_bool('@LIBCXX_USE_COMPILER_RT@'):
+    # Pass -rtlib=compiler-rt in %{flags} (not just %{link_flags}) so AArch64
+    # target features (+outline-atomics, fmv) match between module precompilation
+    # and test compilation. -Wno-unused-command-line-argument prevents -Werror
+    # failures during lit's -fsyntax-only probes where -rtlib is link-only.
+    flags.extend(['-rtlib=compiler-rt', '-Wno-unused-command-line-argument'])
+if sysroot:
+    flags.append(f'--sysroot={sysroot}')
+if _cmake_bool('@LIBCXX_HAS_PTHREAD_LIB@'):
+    flags.append('-pthread')
+
+compile_flags = [
+    '-nostdinc++',
+    '-I', '%{target-include-dir}',
+    '-I', '%{include-dir}',
+    '-I', '%{libcxx-dir}/test/support',
+    *shlex.split('@ANDROID_LIBCXX_TEST_COMPILE_FLAGS@'),
+]
+if not os.path.isfile('/usr/share/zoneinfo/tzdata.zi'):
+    # Skip runtime tzdb tests on hosts or minimal containers without the tzdata
+    # package installed (e.g. the linux_arm64 buildbot image).
+    compile_flags.append('-DTEST_HAS_NO_TIME_ZONE_DATABASE')
+
+link_flags = [
+    '-nostdlib++',
+    '-L', '%{lib-dir}',
+    '-Wl,-rpath,%{lib-dir}',
+    *shlex.split('@ANDROID_LIBCXX_TEST_LINK_FLAGS@'),
+]
+if _cmake_bool('@LIBCXXABI_USE_LLVM_UNWINDER@'):
+    link_flags.append('-unwindlib=libunwind')
+if is_musl and sysroot:
+    # Android's musl sysroot uses relinterp (via Scrt1.o), which resolves
+    # libc_musl.so from DT_RUNPATH even when run.py clears LD_LIBRARY_PATH.
+    link_flags.append(f'-Wl,-rpath,{os.path.join(sysroot, "lib")}')
+# Glibc builds compile and link against the prebuilt sysroot, while test
+# binaries execute against the host glibc runtime.
+
+link_flags.append('-lc++')
+
+config.substitutions.append(('%{flags}', ' '.join(flags)))
+config.substitutions.append(('%{compile_flags}', ' '.join(compile_flags)))
+config.substitutions.append(('%{link_flags}', ' '.join(link_flags)))
+config.substitutions.append(('%{exec}', '%{executor} --execdir %{temp} -- '))
+
+features = libcxx.test.features.DEFAULT_FEATURES
+if is_musl:
+    # Musl's setlocale() returns non-NULL for all locale names without
+    # providing locale data, causing lit's locale.* probes to false-positive.
+    features = [
+        f for f in features
+        if not (isinstance(f._name, str) and (
+            f._name.startswith('locale.') or f._name == 'glibc-old-ru_RU-decimal-point'
+        ))
+    ]
+
+libcxx.test.config.configure(
+    libcxx.test.params.DEFAULT_PARAMETERS,
+    features,
+    config,
+    lit_config,
+)
