@@ -1465,21 +1465,13 @@ class WinLibCxxBuilder(base_builders.LLVMRuntimeBuilder):
                 win_install_dir / 'include' / 'c++' / 'v1',
             )
 
-        # TODO(b/435461051): Remove the '-ucrt' mirror once Soong and
-        # android_rust stop referencing '*-w64-windows-gnu-ucrt'.
-        destinations = [
-            (win_install_dir, triple_dir),
-            (Stage2Builder.install_dir, triple_dir),
-            (Stage2Builder.install_dir, f'{triple_dir}-ucrt'),
-        ]
-
-        for host_dir, dst_triple_dir in destinations:
-            lib_dir = host_dir / 'lib' / dst_triple_dir
+        for host_dir in (win_install_dir, Stage2Builder.install_dir):
+            lib_dir = host_dir / 'lib' / triple_dir
             lib_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy(self.install_dir / 'lib' / triple_dir / 'libc++.a', lib_dir)
             shutil.copy(self.install_dir / 'lib' / triple_dir / 'libc++abi.a', lib_dir)
             shutil.copy(self.install_dir / 'lib' / triple_dir / 'libunwind.a', lib_dir)
-            include_dir = host_dir / 'include' / dst_triple_dir / 'c++' / 'v1'
+            include_dir = host_dir / 'include' / triple_dir / 'c++' / 'v1'
             include_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy(self.install_dir / 'include' / triple_dir / 'c++' / 'v1' / '__config_site', include_dir)
 
@@ -1678,12 +1670,6 @@ class LibSimpleperfReadElfBuilder(base_builders.LLVMRuntimeBuilder):
 
     def install_config(self) -> None:
         self.build_readelf_lib(self.output_dir / 'lib', self.install_dir)
-        # TODO(b/435461051): Remove '-ucrt' mirror once Soong stops
-        # referencing 'x86_64-w64-windows-gnu-ucrt'.
-        if self._config.target_os == hosts.Host.Windows:
-            ucrt_dir = self.output_toolchain.path / 'lib' / 'x86_64-w64-windows-gnu-ucrt'
-            ucrt_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.install_dir / self.target_libname, ucrt_dir / self.target_libname)
 
     def build_readelf_lib(self,
                           llvm_lib_dir: Path,
