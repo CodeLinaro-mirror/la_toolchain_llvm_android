@@ -94,8 +94,6 @@ def main():
         update_binutils_symlink(prebuilt_dir, version, use_cbr)
         do_commit(prebuilt_dir, version, bug_id)
 
-    return 0
-
 
 if __name__ == '__main__':
     main()

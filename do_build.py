@@ -1332,7 +1332,6 @@ def main():
     if build_errors:
         logger().info(toolchain_errors.combine_toolchain_errors(build_errors))
         return len(build_errors)
-    return 0
 
 
 if __name__ == '__main__':

@@ -19,20 +19,19 @@ def main():
             patch_list.append(file)
 
     if len(patch_list) == 0:
-        return 0
+        return
 
     for line in commit_msg.splitlines():
         line = line.strip()
         if line.startswith("This change is generated automatically by the script"):
-            return 0
+            return
 
     print('This change seems to manually add/change the following patch files:')
     for file in patch_list:
         print(file)
     print('Please run llvm_android/cherrypick_cl.py script to cherry pick changes instead.')
 
-    return 1
+    sys.exit(1)
 
 if __name__ == '__main__':
-    exit_code = main()
-    sys.exit(exit_code)
+    main()

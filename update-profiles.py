@@ -136,8 +136,6 @@ def main():
     finally:
         shutil.rmtree(download_dir)
 
-    return 0
-
 
 if __name__ == '__main__':
     main()
