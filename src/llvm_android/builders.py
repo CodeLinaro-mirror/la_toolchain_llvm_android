@@ -123,7 +123,7 @@ class Stage1Builder(base_builders.LLVMBuilder):
     def test(self) -> None:
         with timer.Timer('stage1_test'):
             self._ninja(['check-clang', 'check-llvm', 'check-clang-tools'])
-        # stage1 cannot run check-cxx yet
+            self._test_cxx()
 
 
 class Stage2Builder(base_builders.LLVMBuilder):
@@ -289,22 +289,6 @@ class Stage2Builder(base_builders.LLVMBuilder):
             "$CURDIR/lldb" "$@"
         """))
         lldb_wrapper_path.chmod(0o755)
-
-    def test(self) -> None:
-        if isinstance(self._config, configs.LinuxMuslConfig):
-            # musl cannot run check-cxx yet
-            with timer.Timer('stage2_test'):
-                self._ninja(['check-clang', 'check-llvm'],
-                            # ProgramEnvTest.TestExecuteEmptyEnvironment doesn't work for musl with
-                            # relinterp enabled because LD_LIBRARY_PATH has to be set to find
-                            # libc_musl.so.
-                            {'GTEST_FILTER': '-ProgramEnvTest.TestExecuteEmptyEnvironment'})
-                # TUSchedulerTests.PreambleThrottle is flaky on buildbots for musl build.
-                # So disable it.
-                self._ninja(['check-clang-tools'],
-                            {'GTEST_FILTER': '-TUSchedulerTests.PreambleThrottle'})
-        else:
-            super().test()
 
 
 class BuiltinsBuilder(base_builders.LLVMRuntimeBuilder):
